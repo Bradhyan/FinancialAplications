@@ -1,28 +1,107 @@
 import React, { useState } from 'react';
 import { useFinance } from '../context/FinanceContext';
 import TransactionForm from '../components/TransactionForm';
+import { formatCurrency } from '../utils/currency';
+import ExcelJS from 'exceljs';
+import { saveAs } from 'file-saver';
 import './Transactions.css';
 
 const Transactions = () => {
-  const { transactions, deleteTransaction } = useFinance();
+  const { filteredTransactions, deleteTransaction, selectedMonth, setSelectedMonth, getSummary } = useFinance();
   const [isFormOpen, setIsFormOpen] = useState(false);
   const [filter, setFilter] = useState('all'); // all, income, expense
 
-  const filteredTransactions = transactions.filter(t => {
+  const displayTransactions = filteredTransactions.filter(t => {
     if (filter === 'all') return true;
     return t.type === filter;
   });
 
+  // ------------------------------------------------------------------
+  // GENERADOR DE REPORTES EXCEL NATIVO EN EL NAVEGADOR
+  // ------------------------------------------------------------------
+  // Utilizamos ExcelJS para dibujar un Workbook (Documento Múltiple) dinámicamente
+  // sin gastar API's ni requerir backend.
+  const exportToExcel = async () => {
+    const workbook = new ExcelJS.Workbook();
+    const summary = getSummary();
+
+    // 1. Hoja de Resumen (Dashboard)
+    const summarySheet = workbook.addWorksheet('Resumen Dashboard');
+    summarySheet.columns = [
+      { header: 'Concepto', key: 'concepto', width: 30 },
+      { header: 'Monto ($)', key: 'amount', width: 25 },
+    ];
+    summarySheet.getRow(1).font = { bold: true };
+    
+    summarySheet.addRow({ concepto: 'Balance Mensual', amount: summary.balance });
+    summarySheet.addRow({ concepto: 'Total Ingresos', amount: summary.income });
+    summarySheet.addRow({ concepto: 'Total Gastos', amount: summary.expense });
+    
+    summarySheet.addRow({}); // Espacio blanco
+    summarySheet.addRow({ concepto: '--- GASTOS POR CATEGORÍA ---' }).font = { bold: true, italic: true };
+    
+    const expenseByCategory = displayTransactions
+      .filter(t => t.type === 'expense')
+      .reduce((acc, curr) => {
+        acc[curr.category] = (acc[curr.category] || 0) + parseFloat(curr.amount);
+        return acc;
+      }, {});
+
+    Object.entries(expenseByCategory).forEach(([cat, amount]) => {
+      summarySheet.addRow({ concepto: cat, amount });
+    });
+
+    // 2. Hoja de Transacciones
+    const txSheet = workbook.addWorksheet('Transacciones');
+
+    txSheet.columns = [
+      { header: 'Fecha', key: 'date', width: 15 },
+      { header: 'Título', key: 'title', width: 40 },
+      { header: 'Categoría', key: 'category', width: 25 },
+      { header: 'Tipo', key: 'type', width: 15 },
+      { header: 'Monto ($)', key: 'amount', width: 20 },
+    ];
+
+    txSheet.getRow(1).font = { bold: true };
+
+    displayTransactions.forEach(t => {
+      txSheet.addRow({
+        date: new Date(t.date).toLocaleDateString(),
+        title: t.title,
+        category: t.category,
+        type: t.type === 'income' ? 'Ingreso' : 'Egreso',
+        amount: parseFloat(t.amount)
+      });
+    });
+
+    const buffer = await workbook.xlsx.writeBuffer();
+    const blob = new Blob([buffer], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
+    saveAs(blob, `Transacciones_${selectedMonth}.xlsx`);
+  };
+
   return (
     <div className="transactions-page animate-fade-in">
-      <div className="page-header">
+      <div className="page-header" style={{ alignItems: 'flex-start' }}>
         <div className="page-title">
-          <h1>Transactions</h1>
-          <p>Review and manage all your financial activity.</p>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '16px', marginBottom: '8px' }}>
+            <h1 style={{ margin: 0 }}>Transactions</h1>
+            <input 
+              type="month" 
+              value={selectedMonth} 
+              onChange={(e) => setSelectedMonth(e.target.value)} 
+              style={{ padding: '6px 12px', borderRadius: '8px', border: '1px solid var(--border-glass)', background: 'var(--bg-glass-hover)', color: 'var(--text-main)', outline: 'none' }}
+            />
+          </div>
+          <p>Review and manage your activity for the selected month.</p>
         </div>
-        <button className="primary-button" onClick={() => setIsFormOpen(true)}>
-          + Add Transaction
-        </button>
+        <div style={{ display: 'flex', gap: '12px' }}>
+          <button className="secondary-button" style={{ background: 'rgba(255,255,255,0.1)', border: '1px solid rgba(255,255,255,0.2)', padding: '10px 16px', color: 'white', borderRadius: '8px', cursor: 'pointer' }} onClick={exportToExcel}>
+            📥 Export to Excel
+          </button>
+          <button className="primary-button" onClick={() => setIsFormOpen(true)}>
+            + Add Transaction
+          </button>
+        </div>
       </div>
 
       <div className="transactions-container glass-panel">
@@ -54,8 +133,8 @@ const Transactions = () => {
               </tr>
             </thead>
             <tbody>
-              {filteredTransactions.length > 0 ? (
-                filteredTransactions.map(t => (
+              {displayTransactions.length > 0 ? (
+                displayTransactions.map(t => (
                   <tr key={t.id} className="table-row">
                     <td className="date-cell">{new Date(t.date).toLocaleDateString()}</td>
                     <td><strong>{t.title}</strong></td>
@@ -68,7 +147,7 @@ const Transactions = () => {
                        </span>
                     </td>
                     <td className={`amount-col ${t.type}`}>
-                      {t.type === 'income' ? '+' : '-'}${parseFloat(t.amount).toFixed(2)}
+                      {t.type === 'income' ? '+' : '-'}{formatCurrency(t.amount)}
                     </td>
                     <td className="actions-col">
                       <button className="delete-btn" onClick={() => deleteTransaction(t.id)} title="Delete">

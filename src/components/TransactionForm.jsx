@@ -8,22 +8,37 @@ const TransactionForm = ({ onClose }) => {
     title: '',
     amount: '',
     type: 'expense',
-    category: 'Other'
+    category: 'Other',
+    date: new Date().toISOString().split('T')[0]
   });
 
   const handleSubmit = (e) => {
     e.preventDefault();
     if (!formData.title || !formData.amount) return;
     
+    // Destejiendo la máscara ($ 2.500.000) a matemática nativa (2500000)
+    const numericAmount = parseFloat(formData.amount.replace(/\./g, ''));
+    
     addTransaction({
       ...formData,
-      amount: parseFloat(formData.amount)
+      amount: numericAmount
     });
     onClose();
   };
 
   const handleChange = (e) => {
     setFormData({ ...formData, [e.target.name]: e.target.value });
+  };
+
+  // Función similar a CreditForm.jsx para inyectar separadores de miles
+  const handleAmountChange = (e) => {
+    const rawValue = e.target.value.replace(/\D/g, ''); // Expresión Regular: \D borra caracteres no numéricos
+    if (!rawValue) {
+      setFormData({ ...formData, amount: '' });
+      return;
+    }
+    const formatted = new Intl.NumberFormat('es-CO').format(parseInt(rawValue, 10));
+    setFormData({ ...formData, amount: formatted });
   };
 
   return (
@@ -65,17 +80,26 @@ const TransactionForm = ({ onClose }) => {
           </div>
 
           <div className="form-group">
+            <label>Date</label>
+            <input 
+              type="date" 
+              name="date" 
+              value={formData.date} 
+              onChange={handleChange} 
+              required 
+            />
+          </div>
+
+          <div className="form-group">
             <label>Amount</label>
             <div className="amount-input-wrapper">
               <span className="currency-symbol">$</span>
               <input 
-                type="number" 
+                type="text" 
                 name="amount" 
                 value={formData.amount} 
-                onChange={handleChange} 
-                placeholder="0.00" 
-                step="0.01" 
-                min="0"
+                onChange={handleAmountChange} 
+                placeholder="0" 
                 required 
               />
             </div>

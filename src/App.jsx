@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { StrictMode } from 'react';
 import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom';
 import Layout from './components/Layout';
 import Dashboard from './pages/Dashboard';
@@ -32,6 +32,8 @@ function App() {
         </BrowserRouter>
       </FinanceProvider>
     </AuthProvider>
+  
+    
   );
 }
 

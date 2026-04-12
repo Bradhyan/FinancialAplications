@@ -1,9 +1,9 @@
 .sidebar {
   display: flex;
   flex-direction: column;
-  height: calc(100vh - 32px);
+  height: calc(100vh - 78px); /* 100vh - 32px (margins) - 46px (navbar padding) */
   position: sticky;
-  top: 16px;
+  top: 62px; /* 16px + 46px (navbar padding) */
   padding: 24px;
   margin: 16px;
   width: 260px;

@@ -1,0 +1,52 @@
+.global-navbar {
+  background-color: #000000;
+  height: 46px;
+  width: 100%;
+  position: fixed;
+  top: 0;
+  left: 0;
+  z-index: 50;
+  display: flex;
+  align-items: center;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.1);
+  padding: 0 24px;
+}
+
+.navbar-logo-container {
+  width: 36px;
+  height: 36px;
+  margin-right: 12px;
+}
+
+.navbar-logo {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+
+.navbar-title {
+  color: white;
+  font-size: 18px;
+  font-weight: bold;
+  text-transform: uppercase;
+  letter-spacing: 2px;
+  margin: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+@media (max-width: 768px) {
+  .global-navbar {
+    padding: 0 16px;
+  }
+  .navbar-logo-container {
+    width: 28px;
+    height: 28px;
+    margin-right: 8px;
+  }
+  .navbar-title {
+    font-size: 14px;
+    letter-spacing: 1px;
+  }
+}

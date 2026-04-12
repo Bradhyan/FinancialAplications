@@ -1,6 +1,7 @@
 .layout-container {
   display: flex;
   min-height: 100vh;
+  padding-top: 46px; /* Offset for global Navbar */
 }
 
 .main-content {
@@ -12,12 +13,7 @@
 }
 
 .mobile-header {
-  display: none;
-  align-items: center;
-  gap: 12px;
-  padding: 16px 0;
-  margin-bottom: 16px;
-  border-bottom: 1px solid var(--border-glass);
+  display: none; /* Removed entirely in favor of global Navbar */
 }
 
 .content-wrapper {
@@ -50,9 +46,6 @@
 @media (max-width: 768px) {
   .sidebar {
     display: none;
-  }
-  .mobile-header {
-    display: flex;
   }
   .main-content {
     padding: 16px;
