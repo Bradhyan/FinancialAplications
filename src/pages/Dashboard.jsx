@@ -51,15 +51,6 @@ const Dashboard = () => {
   // ------------------------------------------------------------------
   // 3. RECUPERACIÓN DE LÓGICA DE CRÉDITO
   // ------------------------------------------------------------------
-  // Obtiene de la base de datos local el último crédito tomado, y consulta el analizador matemático
-  const latestCredit = credits && credits.length > 0 ? credits[0] : null;
-  const creditProgress = latestCredit ? getCreditProgress(latestCredit, transactions) : null;
-
-  const creditPieData = creditProgress ? [
-    { name: 'Capital Pagado', value: creditProgress.paidPrincipal },
-    { name: 'Interés Pagado', value: creditProgress.paidInterest },
-    { name: 'Deuda Restante', value: creditProgress.remainingTotal }
-  ].filter(d => d.value > 0) : [];
   const CREDIT_COLORS = ['#10b981', '#f59e0b', '#3b82f6'];
 
   return (
@@ -149,53 +140,62 @@ const Dashboard = () => {
 
         <div className="dashboard-sidebar">
           
-          {latestCredit && (
-            <div className="expense-chart-container glass-panel" style={{ marginBottom: '24px', position: 'relative' }}>
-              <button 
-                onClick={() => {
-                  if (window.confirm("¿Seguro que deseas eliminar este crédito? Se recomienda borrar las transacciones inyectadas manualmente luego.")) {
-                    deleteCredit(latestCredit.id);
-                  }
-                }}
-                style={{ position: 'absolute', top: '24px', right: '24px', background: 'var(--danger-bg)', border: 'none', color: 'var(--danger)', cursor: 'pointer', borderRadius: '50%', width: '32px', height: '32px', display: 'flex', alignItems: 'center', justifyContent: 'center' }}
-                title="Eliminar Crédito"
-              >
-                <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><polyline points="3 6 5 6 21 6"></polyline><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path></svg>
-              </button>
-              <h3 style={{ paddingRight: '40px' }}>Progreso: {latestCredit.title}</h3>
-              <p style={{ fontSize: '13px', color: 'var(--text-muted)', marginBottom: '8px' }}>
-                Pagado: {formatCurrency(creditProgress?.totalPaid || 0)} / {formatCurrency(creditProgress?.totalExpected || 0)}
-              </p>
-              <div className="pie-wrapper" style={{ height: '220px' }}>
-                {creditPieData.length > 0 ? (
-                  <ResponsiveContainer width="100%" height="100%">
-                    <PieChart>
-                      <Pie
-                        data={creditPieData}
-                        cx="50%"
-                        cy="50%"
-                        innerRadius={50}
-                        outerRadius={70}
-                        paddingAngle={5}
-                        dataKey="value"
-                        stroke="none"
-                      >
-                        {creditPieData.map((entry, index) => (
-                          <Cell key={`cell-${index}`} fill={CREDIT_COLORS[index % CREDIT_COLORS.length]} />
-                        ))}
-                      </Pie>
-                      <Tooltip 
-                        contentStyle={{ backgroundColor: 'var(--bg-base)', border: '1px solid var(--border-glass)', borderRadius: '8px' }}
-                        itemStyle={{ color: 'var(--text-main)' }}
-                        formatter={(value) => formatCurrency(value)}
-                      />
-                      <Legend verticalAlign="bottom" height={36} iconType="circle" wrapperStyle={{ fontSize: '12px' }} />
-                    </PieChart>
-                  </ResponsiveContainer>
-                ) : null}
+          {credits && credits.map(credit => {
+            const progress = getCreditProgress(credit, transactions);
+            const pieData = progress ? [
+              { name: 'Capital Pagado', value: progress.paidPrincipal },
+              { name: 'Interés Pagado', value: progress.paidInterest },
+              { name: 'Deuda Restante', value: progress.remainingTotal }
+            ].filter(d => d.value > 0) : [];
+
+            return (
+              <div key={credit.id} className="expense-chart-container glass-panel" style={{ marginBottom: '24px', position: 'relative' }}>
+                <button 
+                  onClick={() => {
+                    if (window.confirm("¿Seguro que deseas eliminar este crédito? Se recomienda borrar las transacciones inyectadas manualmente luego.")) {
+                      deleteCredit(credit.id);
+                    }
+                  }}
+                  style={{ position: 'absolute', top: '24px', right: '24px', background: 'var(--danger-bg)', border: 'none', color: 'var(--danger)', cursor: 'pointer', borderRadius: '50%', width: '32px', height: '32px', display: 'flex', alignItems: 'center', justifyContent: 'center' }}
+                  title="Eliminar Crédito"
+                >
+                  <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><polyline points="3 6 5 6 21 6"></polyline><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path></svg>
+                </button>
+                <h3 style={{ paddingRight: '40px' }}>Progreso: {credit.title}</h3>
+                <p style={{ fontSize: '13px', color: 'var(--text-muted)', marginBottom: '8px' }}>
+                  Pagado: {formatCurrency(progress?.totalPaid || 0)} / {formatCurrency(progress?.totalExpected || 0)}
+                </p>
+                <div className="pie-wrapper" style={{ height: '220px' }}>
+                  {pieData.length > 0 ? (
+                    <ResponsiveContainer width="100%" height="100%">
+                      <PieChart>
+                        <Pie
+                          data={pieData}
+                          cx="50%"
+                          cy="50%"
+                          innerRadius={50}
+                          outerRadius={70}
+                          paddingAngle={5}
+                          dataKey="value"
+                          stroke="none"
+                        >
+                          {pieData.map((entry, index) => (
+                            <Cell key={`cell-${index}`} fill={CREDIT_COLORS[index % CREDIT_COLORS.length]} />
+                          ))}
+                        </Pie>
+                        <Tooltip 
+                          contentStyle={{ backgroundColor: 'var(--bg-base)', border: '1px solid var(--border-glass)', borderRadius: '8px' }}
+                          itemStyle={{ color: 'var(--text-main)' }}
+                          formatter={(value) => formatCurrency(value)}
+                        />
+                        <Legend verticalAlign="bottom" height={36} iconType="circle" wrapperStyle={{ fontSize: '12px' }} />
+                      </PieChart>
+                    </ResponsiveContainer>
+                  ) : null}
+                </div>
               </div>
-            </div>
-          )}
+            );
+          })}
 
           <div className="expense-chart-container glass-panel">
             <h3>Expenses by Category</h3>
