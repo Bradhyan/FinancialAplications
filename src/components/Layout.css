@@ -1,7 +1,9 @@
 .layout-container {
   display: flex;
   min-height: 100vh;
-  padding-top: 46px; /* Offset for global Navbar */
+  padding-top: 100px; /* Offset for global Navbar + extra breathing room */
+  width: 100%;
+  overflow-x: hidden;
 }
 
 .main-content {
@@ -9,6 +11,8 @@
   display: flex;
   flex-direction: column;
   min-width: 0; /* Important for preventing overflow */
+  width: 100%;
+  overflow-x: hidden;
   padding: 16px 24px;
 }
 
@@ -21,14 +25,18 @@
   display: flex;
   flex-direction: column;
   animation: fadeIn 0.4s var(--transition);
+  max-width: 1600px;
+  width: 100%;
+  margin: 0 auto;
 }
 
-/* Page Headers */
 .page-header {
   display: flex;
   justify-content: space-between;
-  align-items: center;
+  align-items: flex-start;
   margin-bottom: 32px;
+  gap: 16px;
+  flex-wrap: wrap;
 }
 
 .page-title h1 {

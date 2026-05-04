@@ -104,14 +104,93 @@
 }
 
 /* Dashboard Grid */
-.dashboard-grid {
+.dashboard-content-layout {
   display: grid;
-  grid-template-columns: 2fr 1fr;
+  grid-template-columns: 1fr 1fr;
   gap: 24px;
 }
 
-@media (max-width: 1024px) {
-  .dashboard-grid {
+.credits-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+  gap: 16px;
+  align-content: start;
+}
+
+.main-chart-container {
+  padding: 32px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+}
+
+.main-chart-wrapper {
+  width: 100%;
+  height: 450px;
+  position: relative;
+  display: flex;
+  justify-content: center;
+  align-items: center;
+}
+
+.donut-center-text {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  text-align: center;
+  pointer-events: none;
+}
+
+.donut-center-text h4 {
+  font-size: 1.1rem;
+  color: var(--text-muted);
+  margin-bottom: 8px;
+  font-family: var(--font-sans);
+}
+
+.donut-center-text p.balance-text {
+  font-size: 2.2rem;
+  font-weight: 700;
+  color: var(--text-main);
+  font-family: var(--font-display);
+}
+
+.bottom-lists-grid {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 24px;
+}
+
+@media (max-width: 1400px) {
+  .bottom-lists-grid {
+    grid-template-columns: repeat(3, 1fr);
+  }
+}
+
+@media (max-width: 1200px) {
+  .bottom-lists-grid {
+    grid-template-columns: repeat(2, 1fr);
+  }
+  .dashboard-content-layout {
+    grid-template-columns: 1fr; /* Stack donut and credits vertically on tablets */
+  }
+}
+
+@media (max-width: 768px) {
+  .bottom-lists-grid {
+    grid-template-columns: 1fr;
+  }
+  .credits-grid {
+    grid-template-columns: 1fr;
+  }
+  .main-chart-wrapper {
+    height: 300px;
+  }
+  .donut-center-text p.balance-text {
+    font-size: 1.5rem;
+  }
+  .summary-cards {
     grid-template-columns: 1fr;
   }
 }
@@ -136,12 +215,13 @@
 .pie-wrapper {
   flex: 1;
   min-height: 250px;
+  display: flex;
+  justify-content: center;
+  align-items: center;
 }
 
 .dashboard-sidebar {
-  display: flex;
-  flex-direction: column;
-  gap: 24px;
+  display: none; /* Removing old sidebar class usage */
 }
 
 /* Transaction List */

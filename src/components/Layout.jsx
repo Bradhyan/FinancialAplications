@@ -1,6 +1,5 @@
 import React from 'react';
 import { Outlet } from 'react-router-dom';
-import Sidebar from './Sidebar';
 import Navbar from './Navbar';
 import Footer from './Footer';
 import './Layout.css';
@@ -10,7 +9,6 @@ const Layout = () => {
     <>
       <Navbar />
       <div className="layout-container">
-        <Sidebar />
         <main className="main-content">
           <div className="content-wrapper">
             <Outlet />

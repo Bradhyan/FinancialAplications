@@ -1,12 +1,5 @@
 import React, { createContext, useContext, useState, useEffect } from 'react';
-import { auth } from '../firebase';
-import { 
-  createUserWithEmailAndPassword, 
-  signInWithEmailAndPassword, 
-  signOut, 
-  onAuthStateChanged,
-  updateProfile
-} from 'firebase/auth';
+import { supabase } from '../supabaseClient';
 
 // 1. Contexto Global de Autenticación
 // Aquí controlamos la puerta de seguridad de todo el sistema
@@ -18,59 +11,88 @@ export const AuthProvider = ({ children }) => {
   const [currentUser, setCurrentUser] = useState(null); // Almacena al usuario y su información
   const [loading, setLoading] = useState(true); // Pantalla de carga mientras se verifica el token
 
-  // Escuchador persistente de Firebase (Se ejecuta en 2do plano siempre)
+  // Escuchador persistente de Supabase (Se ejecuta en 2do plano siempre)
   // Avisa al instante si la sesión expiró o si alguien inició sesión
   useEffect(() => {
-    const unsubscribe = onAuthStateChanged(auth, user => {
-      if (user) {
-        // Armamos un perfil amigable de sesión
+    // Al cargar la app, obtener la sesión actual si existe
+    const getSession = async () => {
+      const { data: { session } } = await supabase.auth.getSession();
+      if (session?.user) {
         setCurrentUser({
-          id: user.uid,
-          email: user.email,
-          name: user.displayName || user.email.split('@')[0] // Fallback si no tiene nombre
+          id: session.user.id,
+          email: session.user.email,
+          name: session.user.user_metadata?.full_name || session.user.email.split('@')[0]
         });
-      } else {
-        setCurrentUser(null);
       }
-      setLoading(false); // Quitar pantalla de carga
-    });
-    return unsubscribe;
+      setLoading(false);
+    };
+
+    getSession();
+
+    // Escuchar cambios de estado de autenticación
+    const { data: { subscription } } = supabase.auth.onAuthStateChange(
+      (_event, session) => {
+        if (session?.user) {
+          setCurrentUser({
+            id: session.user.id,
+            email: session.user.email,
+            name: session.user.user_metadata?.full_name || session.user.email.split('@')[0]
+          });
+        } else {
+          setCurrentUser(null);
+        }
+        setLoading(false);
+      }
+    );
+
+    return () => {
+      subscription?.unsubscribe();
+    };
   }, []);
 
   // Función asíncrona de Login
   const login = async (email, password) => {
-    try {
-      await signInWithEmailAndPassword(auth, email, password);
-      return { success: true };
-    } catch (error) {
-      if (error.code === 'auth/invalid-credential') {
+    const { error } = await supabase.auth.signInWithPassword({ email, password });
+    
+    if (error) {
+      if (error.message.includes('Invalid login credentials')) {
         return { success: false, error: 'Credenciales inválidas, intenta de nuevo.' };
       }
       return { success: false, error: 'Ocurrió un error al iniciar sesión: ' + error.message };
     }
+    
+    return { success: true };
   };
 
   // Función asíncrona de Registro (incluye el nombre del usuario final)
   const register = async (email, password, name) => {
-    try {
-      const res = await createUserWithEmailAndPassword(auth, email, password);
-      await updateProfile(res.user, { displayName: name });
-      return { success: true };
-    } catch (error) {
+    const { error } = await supabase.auth.signUp({
+      email,
+      password,
+      options: {
+        data: {
+          full_name: name
+        }
+      }
+    });
+
+    if (error) {
       // Validaciones humanizadas para el usuario final
-      if (error.code === 'auth/email-already-in-use') {
+      if (error.message.includes('User already registered')) {
         return { success: false, error: 'Este correo electrónico ya está en uso.' };
       }
-      if (error.code === 'auth/weak-password') {
+      if (error.message.includes('Password should be at least')) {
         return { success: false, error: 'La contraseña es muy débil (mínimo 6 caracteres).' };
       }
       return { success: false, error: error.message };
     }
+
+    return { success: true };
   };
 
   // Destruye el token de la sesión activa
   const logout = async () => {
-    await signOut(auth);
+    await supabase.auth.signOut();
   };
 
   return (

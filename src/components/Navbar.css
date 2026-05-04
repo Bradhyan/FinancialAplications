@@ -1,6 +1,8 @@
 .global-navbar {
-  background-color: #000000;
-  height: 46px;
+  background-color: rgba(15, 17, 21, 0.85);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  height: 64px;
   width: 100%;
   position: fixed;
   top: 0;
@@ -8,13 +10,30 @@
   z-index: 50;
   display: flex;
   align-items: center;
+  justify-content: space-between;
   border-bottom: 1px solid rgba(255, 255, 255, 0.1);
   padding: 0 24px;
 }
 
+.navbar-left, .navbar-right {
+  display: flex;
+  align-items: center;
+  flex: 1;
+}
+
+.navbar-right {
+  justify-content: flex-end;
+}
+
+.navbar-center {
+  display: flex;
+  align-items: center;
+  gap: 24px;
+}
+
 .navbar-logo-container {
-  width: 36px;
-  height: 36px;
+  width: 32px;
+  height: 32px;
   margin-right: 12px;
 }
 
@@ -26,27 +45,103 @@
 
 .navbar-title {
   color: white;
-  font-size: 18px;
-  font-weight: bold;
+  font-size: 1.1rem;
+  font-weight: 700;
   text-transform: uppercase;
-  letter-spacing: 2px;
+  letter-spacing: 1.5px;
   margin: 0;
   white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+}
+
+.navbar-link {
+  color: var(--text-muted);
+  text-decoration: none;
+  font-weight: 500;
+  font-size: 0.95rem;
+  padding: 8px 16px;
+  border-radius: var(--radius-sm);
+  transition: var(--transition);
+}
+
+.navbar-link:hover {
+  color: var(--text-main);
+  background: var(--bg-glass-hover);
+}
+
+.navbar-link.active {
+  color: var(--accent-primary);
+  background: var(--accent-glow);
+}
+
+.navbar-user-profile {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.navbar-user-name {
+  font-weight: 500;
+  color: var(--text-main);
+  font-size: 0.9rem;
+}
+
+.navbar-avatar {
+  width: 32px;
+  height: 32px;
+  border-radius: var(--radius-full);
+  background: var(--bg-glass-hover);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-weight: 600;
+  border: 1px solid var(--border-glass);
+  color: var(--accent-primary);
+}
+
+.navbar-logout-button {
+  background: none;
+  border: none;
+  color: var(--text-muted);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+  transition: var(--transition);
+}
+
+.navbar-logout-button svg {
+  width: 18px;
+  height: 18px;
+}
+
+.navbar-logout-button:hover {
+  color: var(--danger);
+  background: var(--danger-bg);
 }
 
 @media (max-width: 768px) {
   .global-navbar {
     padding: 0 16px;
+    height: 56px;
   }
-  .navbar-logo-container {
-    width: 28px;
-    height: 28px;
-    margin-right: 8px;
-  }
+  
   .navbar-title {
-    font-size: 14px;
-    letter-spacing: 1px;
+    display: none;
+  }
+  
+  .navbar-user-name {
+    display: none;
+  }
+  
+  .navbar-center {
+    gap: 8px;
+  }
+  
+  .navbar-link {
+    padding: 6px 10px;
+    font-size: 0.85rem;
   }
 }
