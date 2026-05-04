@@ -1,7 +1,7 @@
 .global-navbar {
-  background-color: rgba(15, 17, 21, 0.85);
-  backdrop-filter: blur(12px);
-  -webkit-backdrop-filter: blur(12px);
+  background-color: rgba(0, 0, 0, 0.85);
+  backdrop-filter: blur(16px);
+  -webkit-backdrop-filter: blur(16px);
   height: 64px;
   width: 100%;
   position: fixed;
@@ -32,9 +32,11 @@
 }
 
 .navbar-logo-container {
-  width: 32px;
-  height: 32px;
-  margin-right: 12px;
+  height: 72px;
+  width: auto;
+  min-width: 72px;
+  margin-right: 16px;
+  transform: scale(1.4);
 }
 
 .navbar-logo {
@@ -45,8 +47,8 @@
 
 .navbar-title {
   color: white;
-  font-size: 1.1rem;
-  font-weight: 700;
+  font-size: 1.5rem;
+  font-weight: 800;
   text-transform: uppercase;
   letter-spacing: 1.5px;
   margin: 0;

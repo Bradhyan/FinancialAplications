@@ -101,9 +101,10 @@ export const FinanceProvider = ({ children }) => {
         const schedule = generateAmortizationSchedule(credit);
         
         schedule.forEach(inst => {
-          const instDate = new Date(inst.paymentDate);
+          const currentMonthString = now.toISOString().substring(0, 7);
+          const instMonthString = inst.paymentDate.substring(0, 7);
           
-          if (instDate <= now) {
+          if (instMonthString <= currentMonthString) {
             const exists = transactions.some(tx => tx.creditId === credit.id && tx.installmentNumber === inst.installmentNumber);
             
             if (!exists) {
@@ -125,7 +126,8 @@ export const FinanceProvider = ({ children }) => {
 
       if (missingInstallments.length > 0) {
         try {
-          await supabase.from('transactions').insert(missingInstallments);
+          const { error } = await supabase.from('transactions').insert(missingInstallments);
+          if (error) console.error("Supabase Error syncing credit installments: ", error);
         } catch (e) {
           console.error("Error syncing credit installments automatically: ", e);
         }
@@ -162,7 +164,8 @@ export const FinanceProvider = ({ children }) => {
 
       if (missingExpenses.length > 0) {
         try {
-          await supabase.from('transactions').insert(missingExpenses);
+          const { error } = await supabase.from('transactions').insert(missingExpenses);
+          if (error) console.error("Supabase Error syncing fixed expenses: ", error);
         } catch (e) {
           console.error("Error syncing fixed expenses automatically: ", e);
         }
@@ -199,7 +202,8 @@ export const FinanceProvider = ({ children }) => {
 
       if (missingIncomes.length > 0) {
         try {
-          await supabase.from('transactions').insert(missingIncomes);
+          const { error } = await supabase.from('transactions').insert(missingIncomes);
+          if (error) console.error("Supabase Error syncing fixed incomes: ", error);
         } catch (e) {
           console.error("Error syncing fixed incomes automatically: ", e);
         }
@@ -213,11 +217,19 @@ export const FinanceProvider = ({ children }) => {
   const addTransaction = async (transaction) => {
     if (!currentUser) return;
     try {
-      await supabase.from('transactions').insert([{
+      const txDate = transaction.date || new Date().toISOString();
+      const txMonth = txDate.substring(0, 7);
+      
+      const { error } = await supabase.from('transactions').insert([{
         user_id: currentUser.id,
-        date: new Date().toISOString(),
+        date: txDate,
+        month: txMonth,
         ...transaction
       }]);
+      
+      if (error) {
+        console.error("Supabase Error adding transaction: ", error);
+      }
     } catch (e) {
       console.error("Error adding document: ", e);
     }

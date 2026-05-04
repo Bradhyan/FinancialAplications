@@ -22,9 +22,10 @@ CREATE TABLE credits (
   id UUID DEFAULT uuid_generate_v4() PRIMARY KEY,
   user_id UUID REFERENCES auth.users NOT NULL,
   title TEXT NOT NULL,
-  "totalAmount" NUMERIC NOT NULL,
+  amount NUMERIC NOT NULL,
   installments NUMERIC NOT NULL,
   "interestRate" NUMERIC NOT NULL,
+  "interestType" TEXT NOT NULL,
   "startDate" TEXT NOT NULL,
   "createdAt" TEXT NOT NULL
 );

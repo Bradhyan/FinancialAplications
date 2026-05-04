@@ -1,8 +1,10 @@
 export default function Footer() {
   return (
     <footer style={{
-      backgroundColor: '#000000',
-      height: '46px', // Misma altura que el navbar
+      backgroundColor: 'rgba(0, 0, 0, 0.85)',
+      backdropFilter: 'blur(16px)',
+      WebkitBackdropFilter: 'blur(16px)',
+      height: '64px', // Misma altura que el navbar
       width: '100%',
       display: 'flex',
       alignItems: 'center',
