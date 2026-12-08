@@ -1,103 +1,80 @@
-import React, { createContext, useContext, useState, useEffect } from 'react';
-import { supabase } from '../supabaseClient';
+/* eslint-disable react-refresh/only-export-components */
+import React, { createContext, useContext, useState, useEffect, useCallback } from 'react';
+import StorageService from '../services/StorageService';
 
-// 1. Contexto Global de Autenticación
-// Aquí controlamos la puerta de seguridad de todo el sistema
 const AuthContext = createContext();
 
 export const useAuth = () => useContext(AuthContext);
 
 export const AuthProvider = ({ children }) => {
-  const [currentUser, setCurrentUser] = useState(null); // Almacena al usuario y su información
-  const [loading, setLoading] = useState(true); // Pantalla de carga mientras se verifica el token
+  const [currentUser, setCurrentUser] = useState(null);
+  const [loading, setLoading] = useState(true);
 
-  // Escuchador persistente de Supabase (Se ejecuta en 2do plano siempre)
-  // Avisa al instante si la sesión expiró o si alguien inició sesión
+  // Restaura la sesión activa de la pestaña y descifra la base de datos en RAM
   useEffect(() => {
-    // Al cargar la app, obtener la sesión actual si existe
-    const getSession = async () => {
-      const { data: { session } } = await supabase.auth.getSession();
-      if (session?.user) {
-        setCurrentUser({
-          id: session.user.id,
-          email: session.user.email,
-          name: session.user.user_metadata?.full_name || session.user.email.split('@')[0]
-        });
-      }
-      setLoading(false);
-    };
-
-    getSession();
-
-    // Escuchar cambios de estado de autenticación
-    const { data: { subscription } } = supabase.auth.onAuthStateChange(
-      (_event, session) => {
-        if (session?.user) {
-          setCurrentUser({
-            id: session.user.id,
-            email: session.user.email,
-            name: session.user.user_metadata?.full_name || session.user.email.split('@')[0]
-          });
-        } else {
-          setCurrentUser(null);
+    let active = true;
+    StorageService.restoreActiveSession()
+      .then((user) => {
+        if (active) {
+          setCurrentUser(user);
+          setLoading(false);
         }
-        setLoading(false);
-      }
-    );
-
+      })
+      .catch(() => {
+        if (active) {
+          setCurrentUser(null);
+          setLoading(false);
+        }
+      });
     return () => {
-      subscription?.unsubscribe();
+      active = false;
     };
   }, []);
 
-  // Función asíncrona de Login
-  const login = async (email, password) => {
-    const { error } = await supabase.auth.signInWithPassword({ email, password });
-    
-    if (error) {
-      if (error.message.includes('Invalid login credentials')) {
-        return { success: false, error: 'Credenciales inválidas, intenta de nuevo.' };
-      }
-      return { success: false, error: 'Ocurrió un error al iniciar sesión: ' + error.message };
+  const login = useCallback(async (email, password) => {
+    const res = await StorageService.loginUser({ email, password });
+    if (res.success) {
+      setCurrentUser(res.user);
     }
-    
-    return { success: true };
-  };
+    return res;
+  }, []);
 
-  // Función asíncrona de Registro (incluye el nombre del usuario final)
-  const register = async (email, password, name) => {
-    const { error } = await supabase.auth.signUp({
-      email,
-      password,
-      options: {
-        data: {
-          full_name: name
-        }
-      }
-    });
-
-    if (error) {
-      // Validaciones humanizadas para el usuario final
-      if (error.message.includes('User already registered')) {
-        return { success: false, error: 'Este correo electrónico ya está en uso.' };
-      }
-      if (error.message.includes('Password should be at least')) {
-        return { success: false, error: 'La contraseña es muy débil (mínimo 6 caracteres).' };
-      }
-      return { success: false, error: error.message };
+  const register = useCallback(async (name, email, password) => {
+    const res = await StorageService.registerUser({ name, email, password });
+    if (res.success) {
+      setCurrentUser(res.user);
     }
+    return res;
+  }, []);
 
-    return { success: true };
-  };
+  const enterDemoMode = useCallback(() => {
+    const res = StorageService.loginDemoUser();
+    if (res.success) {
+      setCurrentUser(res.user);
+    }
+    return res;
+  }, []);
 
-  // Destruye el token de la sesión activa
-  const logout = async () => {
-    await supabase.auth.signOut();
-  };
+  /**
+   * Cierra sesión borrando la clave AES de RAM/sessionStorage,
+   * conservando intactos los datos cifrados del usuario en localStorage.
+   */
+  const logout = useCallback(() => {
+    StorageService.clearActiveSession();
+    setCurrentUser(null);
+  }, []);
 
   return (
-    <AuthContext.Provider value={{ currentUser, login, register, logout }}>
-      {/* Garantiza que la app no pinte nada hasta que termine de verificar si ya hay alguien logeado */}
+    <AuthContext.Provider
+      value={{
+        currentUser,
+        login,
+        register,
+        enterDemoMode,
+        logout,
+        registeredUsersCount: StorageService.getRegisteredUsersCount(),
+      }}
+    >
       {!loading && children}
     </AuthContext.Provider>
   );

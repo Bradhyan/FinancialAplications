@@ -1,352 +1,557 @@
-import React, { useState } from 'react';
+import React, { useMemo, useState } from 'react';
+import { Link } from 'react-router-dom';
+import {
+  BarChart,
+  Bar,
+  XAxis,
+  YAxis,
+  Tooltip,
+  ResponsiveContainer,
+  CartesianGrid,
+  PieChart,
+  Pie,
+  Cell,
+  Legend,
+} from 'recharts';
 import { useFinance } from '../context/FinanceContext';
-import { BarChart, Bar, XAxis, YAxis, Tooltip, ResponsiveContainer, CartesianGrid, PieChart, Pie, Cell, Legend } from 'recharts';
 import TransactionForm from '../components/TransactionForm';
 import CreditForm from '../components/CreditForm';
-import FixedExpenseForm from '../components/FixedExpenseForm';
-import FixedIncomeForm from '../components/FixedIncomeForm';
+import ExcelImportModal from '../components/ExcelImportModal';
 import { getCreditProgress } from '../utils/amortization';
 import { formatCurrency } from '../utils/currency';
 import './Dashboard.css';
 
+const CHART_COLORS = ['#6366f1', '#ec4899', '#14b8a6', '#f59e0b', '#8b5cf6', '#ef4444', '#10b981'];
+const CREDIT_COLORS = ['#10b981', '#f59e0b', '#3b82f6'];
+
 const Dashboard = () => {
-  const { filteredTransactions, transactions, credits, fixedExpenses, fixedIncomes, getSummary, selectedMonth, setSelectedMonth, deleteCredit, deleteFixedExpense, deleteFixedIncome } = useFinance();
+  const {
+    filteredMovimientos,
+    movimientos,
+    cuentas,
+    totalPatrimonio,
+    creditos,
+    monthlySummary,
+    budgetSummary,
+    budgetVsActual,
+    sixMonthCashFlow,
+    selectedMonth,
+    setSelectedMonth,
+    deleteCredit,
+    exportToExcel,
+    moneda,
+  } = useFinance();
+
   const [isFormOpen, setIsFormOpen] = useState(false);
   const [isCreditFormOpen, setIsCreditFormOpen] = useState(false);
-  const [isFixedExpenseFormOpen, setIsFixedExpenseFormOpen] = useState(false);
-  const [editingFixedExpense, setEditingFixedExpense] = useState(null);
-  const [isFixedIncomeFormOpen, setIsFixedIncomeFormOpen] = useState(false);
-  const [editingFixedIncome, setEditingFixedIncome] = useState(null);
-  const summary = getSummary();
+  const [isImportOpen, setIsImportOpen] = useState(false);
 
-  // ------------------------------------------------------------------
-  // 1. AGRUPACIÓN POR CATEGORÍAS (Para Gráficas)
-  // ------------------------------------------------------------------
-  // Mapeamos únicamente los gastos (expenses) sumando sus saldos agrupados por 'categoría'
-  const expenseByCategory = filteredTransactions
-    .filter(t => t.type === 'expense')
-    .reduce((acc, curr) => {
-      acc[curr.category] = (acc[curr.category] || 0) + parseFloat(curr.amount);
-      return acc;
-    }, {});
+  const fmt = (val) => formatCurrency(val, moneda);
 
-  const COLORS = ['#6366f1', '#ec4899', '#14b8a6', '#f59e0b', '#8b5cf6', '#ef4444', '#10b981'];
+  const donutData = useMemo(() => {
+    const expenseByGroup = filteredMovimientos
+      .filter((m) => m.tipo === 'gasto')
+      .reduce((acc, m) => {
+        const key = m.categoria || 'Hogar';
+        acc[key] = (acc[key] || 0) + Number(m.monto || 0);
+        return acc;
+      }, {});
 
-  const donutData = React.useMemo(() => {
     const data = [];
-    
-    const totalIncome = filteredTransactions
-      .filter(t => t.type === 'income')
-      .reduce((sum, t) => sum + parseFloat(t.amount), 0);
-      
-    if (totalIncome > 0) {
-      data.push({ name: 'Ingresos', amount: totalIncome, fill: 'var(--success)' });
+    if (monthlySummary.ingresos > 0) {
+      data.push({ name: 'Ingresos', amount: monthlySummary.ingresos, fill: '#10b981' });
     }
-
-    Object.entries(expenseByCategory).forEach(([cat, amount], index) => {
-      data.push({ name: cat, amount: amount, fill: COLORS[index % COLORS.length] });
+    Object.entries(expenseByGroup).forEach(([cat, amount], idx) => {
+      data.push({ name: cat, amount, fill: CHART_COLORS[idx % CHART_COLORS.length] });
     });
 
     return data.sort((a, b) => b.amount - a.amount);
-  }, [filteredTransactions, expenseByCategory, COLORS]);
-  
-  const recentTransactions = filteredTransactions.slice(0, 5);
+  }, [filteredMovimientos, monthlySummary.ingresos]);
 
-  // ------------------------------------------------------------------
-  // 2. RECUPERACIÓN DE LÓGICA DE CRÉDITO
-  // ------------------------------------------------------------------
-  const CREDIT_COLORS = ['#10b981', '#f59e0b', '#3b82f6'];
+  const classificationData = useMemo(() => {
+    const useActual = monthlySummary.gastos > 0;
+    return [
+      {
+        name: 'Esenciales (E)',
+        value: useActual ? monthlySummary.esenciales : budgetSummary.esencialesMensual,
+        fill: '#10b981',
+      },
+      {
+        name: 'No Esenciales (NE)',
+        value: useActual ? monthlySummary.noEsenciales : budgetSummary.noEsencialesMensual,
+        fill: '#f59e0b',
+      },
+      {
+        name: 'Créditos / Deuda',
+        value: useActual ? monthlySummary.deudas : budgetSummary.deudasMensual,
+        fill: '#ef4444',
+      },
+    ].filter((item) => item.value > 0);
+  }, [monthlySummary, budgetSummary]);
+
+  const recentMovimientos = filteredMovimientos.slice(0, 6);
+  const accountMap = useMemo(
+    () => new Map(cuentas.map((c) => [c.id, c.nombre])),
+    [cuentas]
+  );
 
   return (
     <div className="dashboard animate-fade-in">
       <div className="page-header" style={{ alignItems: 'flex-start' }}>
         <div className="page-title">
-          <div style={{ display: 'flex', alignItems: 'center', gap: '16px', marginBottom: '8px' }}>
-            <h1 style={{ margin: 0 }}>Dashboard</h1>
-            <input 
-              type="month" 
-              value={selectedMonth} 
-              onChange={(e) => setSelectedMonth(e.target.value)} 
-              style={{ padding: '6px 12px', borderRadius: '8px', border: '1px solid var(--border-glass)', background: 'var(--bg-glass-hover)', color: 'var(--text-main)', outline: 'none' }}
+          <div style={{ display: 'flex', alignItems: 'center', gap: '16px', marginBottom: '8px', flexWrap: 'wrap' }}>
+            <h1 style={{ margin: 0 }}>Dashboard Financiero</h1>
+            <input
+              type="month"
+              value={selectedMonth}
+              onChange={(e) => setSelectedMonth(e.target.value)}
+              style={{
+                padding: '6px 12px',
+                borderRadius: '8px',
+                border: '1px solid var(--border-glass)',
+                background: 'var(--bg-glass-hover)',
+                color: 'var(--text-main)',
+                outline: 'none',
+              }}
             />
           </div>
-          <p>Welcome back! Here's your financial overview for the selected month.</p>
+          <p>Resumen dinámico calculado en memoria desde tu archivo <code>finanzas_db.json</code>.</p>
         </div>
-        <div style={{ display: 'flex', gap: '12px', flexWrap: 'wrap' }}>
-          <button className="primary-button" style={{ background: 'rgba(255,255,255,0.1)', border: '1px solid rgba(255,255,255,0.2)' }} onClick={() => { setEditingFixedIncome(null); setIsFixedIncomeFormOpen(true); }}>
-            + Ingreso Fijo
+
+        <div style={{ display: 'flex', gap: '10px', flexWrap: 'wrap' }}>
+          <button
+            className="primary-button"
+            style={{ background: 'rgba(255,255,255,0.08)', border: '1px solid rgba(255,255,255,0.18)', boxShadow: 'none' }}
+            onClick={() => setIsImportOpen(true)}
+          >
+            Importar Excel
           </button>
-          <button className="primary-button" style={{ background: 'rgba(255,255,255,0.1)', border: '1px solid rgba(255,255,255,0.2)' }} onClick={() => { setEditingFixedExpense(null); setIsFixedExpenseFormOpen(true); }}>
-            + Gasto Fijo
+          <button
+            className="primary-button"
+            style={{ background: 'rgba(16,185,129,0.15)', border: '1px solid rgba(16,185,129,0.35)', color: '#6ee7b7', boxShadow: 'none' }}
+            onClick={exportToExcel}
+          >
+            Exportar Excel
           </button>
-          <button className="primary-button" style={{ background: 'rgba(255,255,255,0.1)', border: '1px solid rgba(255,255,255,0.2)' }} onClick={() => setIsCreditFormOpen(true)}>
-            + Add Credit
+          <button
+            className="primary-button"
+            style={{ background: 'rgba(255,255,255,0.08)', border: '1px solid rgba(255,255,255,0.18)', boxShadow: 'none' }}
+            onClick={() => setIsCreditFormOpen(true)}
+          >
+            + Crédito
           </button>
           <button className="primary-button" onClick={() => setIsFormOpen(true)}>
-            + Add Transaction
+            + Movimiento
           </button>
         </div>
       </div>
 
-      <div className="summary-cards">
+      {/* 4 KPI Cards */}
+      <div className="summary-cards" style={{ gridTemplateColumns: 'repeat(auto-fit, minmax(230px, 1fr))' }}>
         <div className="card glass-panel total-balance">
           <div className="card-icon">
-             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><line x1="12" y1="1" x2="12" y2="23"></line><path d="M17 5H9.5a3.5 3.5 0 0 0 0 7h5a3.5 3.5 0 0 1 0 7H6"></path></svg>
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+              <rect x="2" y="5" width="20" height="14" rx="2"></rect>
+              <line x1="2" y1="10" x2="22" y2="10"></line>
+            </svg>
           </div>
           <div className="card-content">
-            <h3>Balance Mensual</h3>
-            <p className="amount">{formatCurrency(summary.balance)}</p>
+            <h3>Patrimonio en Cuentas</h3>
+            <p className="amount">{fmt(totalPatrimonio)}</p>
+            <small style={{ color: 'var(--text-muted)', fontSize: '0.78rem' }}>
+              {cuentas.length} cuenta{cuentas.length === 1 ? '' : 's'} activa{cuentas.length === 1 ? '' : 's'}
+            </small>
+          </div>
+        </div>
+
+        <div className="card glass-panel total-balance">
+          <div className="card-icon">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+              <line x1="12" y1="1" x2="12" y2="23"></line>
+              <path d="M17 5H9.5a3.5 3.5 0 0 0 0 7h5a3.5 3.5 0 0 1 0 7H6"></path>
+            </svg>
+          </div>
+          <div className="card-content">
+            <h3>Balance del Mes</h3>
+            <p
+              className="amount"
+              style={{ color: monthlySummary.balance >= 0 ? 'var(--success)' : 'var(--danger)' }}
+            >
+              {fmt(monthlySummary.balance)}
+            </p>
+            <small style={{ color: 'var(--text-muted)', fontSize: '0.78rem' }}>
+              Flujo libre planificado: {fmt(budgetSummary.flujoCajaLibreMensual)}
+            </small>
           </div>
         </div>
 
         <div className="card glass-panel income">
           <div className="card-icon">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><polyline points="23 6 13.5 15.5 8.5 10.5 1 18"></polyline><polyline points="17 6 23 6 23 12"></polyline></svg>
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+              <polyline points="23 6 13.5 15.5 8.5 10.5 1 18"></polyline>
+              <polyline points="17 6 23 6 23 12"></polyline>
+            </svg>
           </div>
           <div className="card-content">
-            <h3>Ingresos del mes</h3>
-            <p className="amount">{formatCurrency(summary.income)}</p>
+            <h3>Ingresos ({selectedMonth})</h3>
+            <p className="amount">{fmt(monthlySummary.ingresos)}</p>
+            <small style={{ color: 'var(--text-muted)', fontSize: '0.78rem' }}>
+              Presupuesto mensual: {fmt(budgetSummary.ingresosMensual)}
+            </small>
           </div>
         </div>
 
         <div className="card glass-panel expense">
           <div className="card-icon">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><polyline points="23 18 13.5 8.5 8.5 13.5 1 6"></polyline><polyline points="17 18 23 18 23 12"></polyline></svg>
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+              <polyline points="23 18 13.5 8.5 8.5 13.5 1 6"></polyline>
+              <polyline points="17 18 23 18 23 12"></polyline>
+            </svg>
           </div>
           <div className="card-content">
-            <h3>Gastos del mes</h3>
-            <p className="amount">{formatCurrency(summary.expense)}</p>
+            <h3>Gastos ({selectedMonth})</h3>
+            <p className="amount">{fmt(monthlySummary.gastos)}</p>
+            <small style={{ color: 'var(--text-muted)', fontSize: '0.78rem' }}>
+              Presupuesto mensual: {fmt(budgetSummary.gastosMensual)}
+            </small>
           </div>
         </div>
       </div>
 
-      <div className="dashboard-layout-wrapper" style={{ display: 'flex', flexDirection: 'column', gap: '24px' }}>
-        
-        {/* TOP SECTION: Donut (Left) + Credits (Right) */}
-        <div className="dashboard-content-layout">
-          {/* GRÁFICO REDONDO PRINCIPAL */}
-          <div className="main-chart-container glass-panel">
-            <h3 style={{ fontSize: '1.4rem', fontWeight: '600', marginBottom: '24px' }}>Consolidado Global ({selectedMonth})</h3>
-            <div className="main-chart-wrapper">
+      {/* Gráficas Principales */}
+      <div className="dashboard-content-layout">
+        {/* Donut Consolidado Mensual */}
+        <div className="main-chart-container glass-panel">
+          <h3 style={{ fontSize: '1.25rem', fontWeight: '600', marginBottom: '16px', alignSelf: 'flex-start' }}>
+            Consolidado Mensual ({selectedMonth})
+          </h3>
+          {donutData.length > 0 ? (
+            <div className="main-chart-wrapper" style={{ height: '360px' }}>
               <ResponsiveContainer width="100%" height="100%">
                 <PieChart>
                   <Pie
                     data={donutData}
                     cx="50%"
                     cy="50%"
-                    innerRadius="65%"
-                    outerRadius="90%"
-                    paddingAngle={5}
+                    innerRadius="62%"
+                    outerRadius="88%"
+                    paddingAngle={4}
                     dataKey="amount"
                     stroke="none"
                   >
-                    {donutData.map((entry, index) => (
-                      <Cell key={`cell-${index}`} fill={entry.fill} />
+                    {donutData.map((entry, idx) => (
+                      <Cell key={`cell-${idx}`} fill={entry.fill} />
                     ))}
                   </Pie>
-                  <Tooltip 
-                    contentStyle={{ backgroundColor: 'var(--bg-base)', border: '1px solid var(--border-glass)', borderRadius: '8px' }}
+                  <Tooltip
+                    contentStyle={{
+                      backgroundColor: 'var(--bg-base)',
+                      border: '1px solid var(--border-glass)',
+                      borderRadius: '8px',
+                    }}
                     itemStyle={{ color: 'var(--text-main)' }}
-                    formatter={(value) => formatCurrency(value)}
+                    formatter={(value) => fmt(value)}
                   />
-                  <Legend verticalAlign="bottom" height={36} iconType="circle" wrapperStyle={{ paddingTop: '20px' }} />
+                  <Legend verticalAlign="bottom" height={36} iconType="circle" />
                 </PieChart>
               </ResponsiveContainer>
-              
               <div className="donut-center-text">
                 <h4>Balance</h4>
-                <p className="balance-text" style={{ color: summary.balance >= 0 ? 'var(--success)' : 'var(--danger)' }}>
-                  {formatCurrency(summary.balance)}
+                <p
+                  className="balance-text"
+                  style={{
+                    fontSize: '1.55rem',
+                    color: monthlySummary.balance >= 0 ? 'var(--success)' : 'var(--danger)',
+                  }}
+                >
+                  {fmt(monthlySummary.balance)}
                 </p>
               </div>
             </div>
+          ) : (
+            <div className="empty-state" style={{ margin: 'auto' }}>
+              <p>Sin movimientos registrados en {selectedMonth}.</p>
+              <button className="text-button" onClick={() => setIsFormOpen(true)}>
+                Registrar primer movimiento
+              </button>
+            </div>
+          )}
+        </div>
+
+        {/* Presupuesto vs Real por Grupo */}
+        <div className="chart-container glass-panel">
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '16px' }}>
+            <h3 style={{ margin: 0 }}>Presupuesto vs Ejecutado por Grupo</h3>
+            <Link to="/presupuesto" className="text-button" style={{ margin: 0, fontSize: '0.85rem' }}>
+              Editar presupuesto →
+            </Link>
           </div>
+          <div className="chart-wrapper" style={{ height: '340px' }}>
+            <ResponsiveContainer width="100%" height="100%">
+              <BarChart data={budgetVsActual} margin={{ top: 10, right: 10, left: 0, bottom: 20 }}>
+                <CartesianGrid strokeDasharray="3 3" stroke="rgba(255,255,255,0.06)" />
+                <XAxis
+                  dataKey="grupo"
+                  tick={{ fill: '#9ca3af', fontSize: 11 }}
+                  interval={0}
+                  angle={-15}
+                  textAnchor="end"
+                />
+                <YAxis tick={{ fill: '#9ca3af', fontSize: 11 }} />
+                <Tooltip
+                  contentStyle={{
+                    backgroundColor: 'var(--bg-base)',
+                    border: '1px solid var(--border-glass)',
+                    borderRadius: '8px',
+                  }}
+                  formatter={(value) => fmt(value)}
+                />
+                <Legend />
+                <Bar dataKey="presupuestado" name="Presupuesto" fill="#6366f1" radius={[6, 6, 0, 0]} />
+                <Bar dataKey="ejecutado" name="Ejecutado" fill="#14b8a6" radius={[6, 6, 0, 0]} />
+              </BarChart>
+            </ResponsiveContainer>
+          </div>
+        </div>
+      </div>
 
-          {/* CREDITS GRID (Right side) */}
-          <div className="credits-grid">
-            {credits && credits.map(credit => {
-              const progress = getCreditProgress(credit, transactions);
-              const pieData = progress ? [
-                { name: 'Capital Pagado', value: progress.paidPrincipal },
-                { name: 'Interés Pagado', value: progress.paidInterest },
-                { name: 'Deuda Restante', value: progress.remainingTotal }
-              ].filter(d => d.value > 0) : [];
+      {/* Flujo de Caja 6 Meses + Esenciales / No Esenciales */}
+      <div className="dashboard-content-layout">
+        <div className="chart-container glass-panel">
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '16px' }}>
+            <h3 style={{ margin: 0 }}>Proyección Flujo de Caja (6 meses)</h3>
+            <Link to="/presupuesto" className="text-button" style={{ margin: 0, fontSize: '0.85rem' }}>
+              Ajustar meses →
+            </Link>
+          </div>
+          <div className="chart-wrapper" style={{ height: '270px' }}>
+            <ResponsiveContainer width="100%" height="100%">
+              <BarChart data={sixMonthCashFlow}>
+                <CartesianGrid strokeDasharray="3 3" stroke="rgba(255,255,255,0.06)" />
+                <XAxis dataKey="label" tick={{ fill: '#9ca3af', fontSize: 12 }} />
+                <YAxis tick={{ fill: '#9ca3af', fontSize: 11 }} />
+                <Tooltip
+                  contentStyle={{
+                    backgroundColor: 'var(--bg-base)',
+                    border: '1px solid var(--border-glass)',
+                    borderRadius: '8px',
+                  }}
+                  formatter={(value) => fmt(value)}
+                />
+                <Legend />
+                <Bar dataKey="ingresos" name="Ingresos" fill="#10b981" radius={[4, 4, 0, 0]} />
+                <Bar dataKey="gastos" name="Gastos" fill="#ef4444" radius={[4, 4, 0, 0]} />
+                <Bar dataKey="flujoCaja" name="Flujo Libre" fill="#6366f1" radius={[4, 4, 0, 0]} />
+              </BarChart>
+            </ResponsiveContainer>
+          </div>
+        </div>
 
-              return (
-                <div key={credit.id} className="expense-chart-container glass-panel" style={{ position: 'relative', height: '100%' }}>
-                  <button 
-                    onClick={() => {
-                      if (window.confirm("¿Seguro que deseas eliminar este crédito? Se recomienda borrar las transacciones inyectadas manualmente luego.")) {
-                        deleteCredit(credit.id);
-                      }
-                    }}
-                    style={{ position: 'absolute', top: '16px', right: '16px', background: 'var(--danger-bg)', border: 'none', color: 'var(--danger)', cursor: 'pointer', borderRadius: '50%', width: '28px', height: '28px', display: 'flex', alignItems: 'center', justifyContent: 'center' }}
-                    title="Eliminar Crédito"
+        <div className="chart-container glass-panel">
+          <h3 style={{ marginBottom: '12px' }}>
+            Esenciales vs No Esenciales{' '}
+            <span style={{ fontSize: '0.8rem', color: 'var(--text-muted)', fontWeight: 400 }}>
+              ({monthlySummary.gastos > 0 ? 'Real del mes' : 'Plan mensual'})
+            </span>
+          </h3>
+          {classificationData.length > 0 ? (
+            <div className="pie-wrapper" style={{ height: '270px' }}>
+              <ResponsiveContainer width="100%" height="100%">
+                <PieChart>
+                  <Pie
+                    data={classificationData}
+                    cx="50%"
+                    cy="50%"
+                    innerRadius="55%"
+                    outerRadius="80%"
+                    paddingAngle={4}
+                    dataKey="value"
+                    stroke="none"
                   >
-                    <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><polyline points="3 6 5 6 21 6"></polyline><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path></svg>
-                  </button>
-                  <h3 style={{ paddingRight: '32px', marginBottom: '8px', fontSize: '1.1rem' }}>Progreso: {credit.title}</h3>
-                  <p style={{ fontSize: '12px', color: 'var(--text-muted)', marginBottom: '8px' }}>
-                    Pagado: {formatCurrency(progress?.totalPaid || 0)} / {formatCurrency(progress?.totalExpected || 0)}
-                  </p>
-                  <div className="pie-wrapper" style={{ height: '180px', minHeight: '180px' }}>
-                    {pieData.length > 0 ? (
+                    {classificationData.map((entry, idx) => (
+                      <Cell key={`cls-${idx}`} fill={entry.fill} />
+                    ))}
+                  </Pie>
+                  <Tooltip
+                    contentStyle={{
+                      backgroundColor: 'var(--bg-base)',
+                      border: '1px solid var(--border-glass)',
+                      borderRadius: '8px',
+                    }}
+                    formatter={(value) => fmt(value)}
+                  />
+                  <Legend verticalAlign="bottom" iconType="circle" />
+                </PieChart>
+              </ResponsiveContainer>
+            </div>
+          ) : (
+            <div className="empty-state">
+              <p>Importa tu Excel o configura tu presupuesto para ver la clasificación E / NE / Deuda.</p>
+            </div>
+          )}
+        </div>
+      </div>
+
+      {/* Sección inferior: Cuentas, Créditos y Movimientos recientes */}
+      <div className="bottom-lists-grid">
+        {/* Cuentas */}
+        <div className="expense-chart-container glass-panel">
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '16px' }}>
+            <h3 style={{ margin: 0 }}>Cuentas</h3>
+            <Link to="/cuentas" className="text-button" style={{ margin: 0, fontSize: '0.85rem' }}>
+              Gestionar →
+            </Link>
+          </div>
+          <ul className="transaction-list" style={{ marginTop: 0 }}>
+            {cuentas.map((acc) => (
+              <li key={acc.id} className="transaction-item" style={{ padding: '10px 0' }}>
+                <div className="transaction-details">
+                  <h4 style={{ margin: 0, fontSize: '0.95rem' }}>{acc.nombre}</h4>
+                  <span className="date" style={{ fontSize: '0.78rem', textTransform: 'capitalize' }}>
+                    {acc.tipo.replace('_', ' ')} · Inicial: {fmt(acc.saldo_inicial)}
+                  </span>
+                </div>
+                <div
+                  className="transaction-amount"
+                  style={{ color: acc.saldo_actual >= 0 ? 'var(--success)' : 'var(--danger)' }}
+                >
+                  {fmt(acc.saldo_actual)}
+                </div>
+              </li>
+            ))}
+          </ul>
+        </div>
+
+        {/* Créditos activos */}
+        <div className="expense-chart-container glass-panel">
+          <h3 style={{ marginBottom: '16px' }}>Créditos Activos</h3>
+          {creditos.length > 0 ? (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
+              {creditos.map((credit) => {
+                const progress = getCreditProgress(credit, movimientos);
+                const pieData = [
+                  { name: 'Capital Pagado', value: progress.paidPrincipal },
+                  { name: 'Interés Pagado', value: progress.paidInterest },
+                  { name: 'Restante', value: progress.remainingTotal },
+                ].filter((d) => d.value > 0);
+
+                return (
+                  <div
+                    key={credit.id}
+                    style={{
+                      position: 'relative',
+                      padding: '12px',
+                      borderRadius: '10px',
+                      background: 'rgba(255,255,255,0.03)',
+                      border: '1px solid var(--border-glass)',
+                    }}
+                  >
+                    <button
+                      onClick={() => {
+                        if (window.confirm('¿Eliminar este crédito?')) deleteCredit(credit.id);
+                      }}
+                      style={{
+                        position: 'absolute',
+                        top: '10px',
+                        right: '10px',
+                        color: 'var(--danger)',
+                        background: 'var(--danger-bg)',
+                        borderRadius: '50%',
+                        width: '24px',
+                        height: '24px',
+                      }}
+                      title="Eliminar crédito"
+                    >
+                      ×
+                    </button>
+                    <strong style={{ display: 'block', marginBottom: '4px' }}>{credit.titulo}</strong>
+                    <span style={{ fontSize: '0.78rem', color: 'var(--text-muted)' }}>
+                      Pagado: {fmt(progress.totalPaid)} / {fmt(progress.totalExpected)}
+                    </span>
+                    <div style={{ height: '140px', marginTop: '8px' }}>
                       <ResponsiveContainer width="100%" height="100%">
                         <PieChart>
                           <Pie
                             data={pieData}
                             cx="50%"
                             cy="50%"
-                            innerRadius="60%"
+                            innerRadius="55%"
                             outerRadius="80%"
-                            paddingAngle={5}
                             dataKey="value"
                             stroke="none"
                           >
-                            {pieData.map((entry, index) => (
-                              <Cell key={`cell-${index}`} fill={CREDIT_COLORS[index % CREDIT_COLORS.length]} />
+                            {pieData.map((_, i) => (
+                              <Cell key={i} fill={CREDIT_COLORS[i % CREDIT_COLORS.length]} />
                             ))}
                           </Pie>
-                          <Tooltip 
-                            contentStyle={{ backgroundColor: 'var(--bg-base)', border: '1px solid var(--border-glass)', borderRadius: '8px' }}
-                            itemStyle={{ color: 'var(--text-main)' }}
-                            formatter={(value) => formatCurrency(value)}
-                          />
-                          <Legend verticalAlign="bottom" height={36} iconType="circle" wrapperStyle={{ fontSize: '11px' }} />
+                          <Tooltip formatter={(v) => fmt(v)} />
                         </PieChart>
                       </ResponsiveContainer>
-                    ) : null}
+                    </div>
                   </div>
-                </div>
-              );
-            })}
-          </div>
+                );
+              })}
+            </div>
+          ) : (
+            <div className="empty-state">
+              <p>No hay créditos con amortización registrados.</p>
+              <button className="text-button" onClick={() => setIsCreditFormOpen(true)}>
+                + Registrar crédito
+              </button>
+            </div>
+          )}
         </div>
 
-        {/* BOTTOM SECTION: Lists Grid */}
-        <div className="bottom-lists-grid">
-          
-          {/* Ingresos Fijos Card */}
-          <div className="expense-chart-container glass-panel" style={{ height: '100%' }}>
-            <h3 style={{ marginBottom: '16px' }}>Ingresos Fijos</h3>
-            {fixedIncomes && fixedIncomes.length > 0 ? (
-              <ul className="transaction-list" style={{ marginTop: 0 }}>
-                {fixedIncomes.map(fi => (
-                  <li key={fi.id} className="transaction-item" style={{ padding: '12px 0' }}>
-                    <div className="transaction-details">
-                      <h4 style={{ margin: 0, fontSize: '15px' }}>{fi.name}</h4>
-                      <span className="date" style={{ color: 'var(--success)', fontSize: '13px' }}>+{formatCurrency(fi.amount)}</span>
-                    </div>
-                    <div style={{ display: 'flex', gap: '8px' }}>
-                      <button 
-                        onClick={() => {
-                          setEditingFixedIncome(fi);
-                          setIsFixedIncomeFormOpen(true);
-                        }}
-                        style={{ background: 'transparent', border: 'none', color: 'var(--text-main)', cursor: 'pointer', padding: '4px' }}
-                        title="Editar Ingreso Fijo"
-                      >
-                        <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"></path><path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"></path></svg>
-                      </button>
-                      <button 
-                        onClick={() => {
-                          if (window.confirm("¿Seguro que deseas eliminar este ingreso fijo? Dejará de registrarse el próximo mes.")) {
-                            deleteFixedIncome(fi.id);
-                          }
-                        }}
-                        style={{ background: 'transparent', border: 'none', color: 'var(--danger)', cursor: 'pointer', padding: '4px' }}
-                        title="Eliminar Ingreso Fijo"
-                      >
-                        <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><polyline points="3 6 5 6 21 6"></polyline><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path></svg>
-                      </button>
-                    </div>
-                  </li>
-                ))}
-              </ul>
-            ) : (
-              <div className="empty-state">
-                <p>No tienes ingresos fijos.</p>
-              </div>
-            )}
+        {/* Movimientos recientes */}
+        <div className="recent-transactions glass-panel">
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '16px' }}>
+            <h3 style={{ margin: 0 }}>Movimientos Recientes</h3>
+            <Link to="/transactions" className="text-button" style={{ margin: 0, fontSize: '0.85rem' }}>
+              Ver todos →
+            </Link>
           </div>
-
-          {/* Gastos Fijos Card */}
-          <div className="expense-chart-container glass-panel" style={{ height: '100%' }}>
-            <h3 style={{ marginBottom: '16px' }}>Gastos Fijos</h3>
-            {fixedExpenses && fixedExpenses.length > 0 ? (
-              <ul className="transaction-list" style={{ marginTop: 0 }}>
-                {fixedExpenses.map(fe => (
-                  <li key={fe.id} className="transaction-item" style={{ padding: '12px 0' }}>
-                    <div className="transaction-details">
-                      <h4 style={{ margin: 0, fontSize: '15px' }}>{fe.name}</h4>
-                      <span className="date" style={{ color: 'var(--danger)', fontSize: '13px' }}>-{formatCurrency(fe.amount)}</span>
-                    </div>
-                    <div style={{ display: 'flex', gap: '8px' }}>
-                      <button 
-                        onClick={() => {
-                          setEditingFixedExpense(fe);
-                          setIsFixedExpenseFormOpen(true);
-                        }}
-                        style={{ background: 'transparent', border: 'none', color: 'var(--text-main)', cursor: 'pointer', padding: '4px' }}
-                        title="Editar Gasto Fijo"
-                      >
-                        <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"></path><path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"></path></svg>
-                      </button>
-                      <button 
-                        onClick={() => {
-                          if (window.confirm("¿Seguro que deseas eliminar este gasto fijo? Dejará de cobrarse el próximo mes.")) {
-                            deleteFixedExpense(fe.id);
-                          }
-                        }}
-                        style={{ background: 'transparent', border: 'none', color: 'var(--danger)', cursor: 'pointer', padding: '4px' }}
-                        title="Eliminar Gasto Fijo"
-                      >
-                        <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><polyline points="3 6 5 6 21 6"></polyline><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path></svg>
-                      </button>
-                    </div>
-                  </li>
-                ))}
-              </ul>
-            ) : (
-              <div className="empty-state">
-                <p>No tienes gastos fijos.</p>
-              </div>
-            )}
-          </div>
-
-          {/* Recent Transactions Card */}
-          <div className="recent-transactions glass-panel" style={{ height: '100%' }}>
-            <h3 style={{ marginBottom: '16px' }}>Recent Transactions</h3>
-            {recentTransactions.length > 0 ? (
-              <ul className="transaction-list">
-                {recentTransactions.map(t => (
-                <li key={t.id} className="transaction-item">
-                  <div className={`transaction-icon ${t.type}`} style={{ width: '32px', height: '32px', fontSize: '1rem' }}>
-                    {t.type === 'income' ? '+' : '-'}
+          {recentMovimientos.length > 0 ? (
+            <ul className="transaction-list">
+              {recentMovimientos.map((m) => (
+                <li key={m.id} className="transaction-item">
+                  <div
+                    className={`transaction-icon ${m.tipo === 'ingreso' ? 'income' : 'expense'}`}
+                    style={{ width: '32px', height: '32px', fontSize: '0.95rem' }}
+                  >
+                    {m.tipo === 'ingreso' ? '+' : m.tipo === 'transferencia' ? '⇄' : '-'}
                   </div>
                   <div className="transaction-details">
-                    <h4 style={{ fontSize: '0.9rem' }}>{t.title}</h4>
-                    <span className="date" style={{ fontSize: '0.75rem' }}>{new Date(t.date).toLocaleDateString()}</span>
+                    <h4 style={{ fontSize: '0.9rem' }}>
+                      {m.descripcion || m.subcategoria || m.categoria}
+                    </h4>
+                    <span className="date" style={{ fontSize: '0.75rem' }}>
+                      {m.fecha} · {accountMap.get(m.cuenta_id) || 'Cuenta'}
+                    </span>
                   </div>
-                  <div className={`transaction-amount ${t.type}`} style={{ fontSize: '0.9rem' }}>
-                    {t.type === 'income' ? '+' : '-'}{formatCurrency(t.amount)}
+                  <div
+                    className={`transaction-amount ${m.tipo === 'ingreso' ? 'income' : 'expense'}`}
+                    style={{ fontSize: '0.9rem' }}
+                  >
+                    {m.tipo === 'ingreso' ? '+' : m.tipo === 'transferencia' ? '' : '-'}
+                    {fmt(m.monto)}
                   </div>
                 </li>
               ))}
             </ul>
           ) : (
             <div className="empty-state">
-              <p>No recent transactions.</p>
-              <button className="text-button" onClick={() => setIsFormOpen(true)}>Add your first transaction</button>
+              <p>Sin movimientos en {selectedMonth}.</p>
+              <button className="text-button" onClick={() => setIsFormOpen(true)}>
+                + Agregar movimiento
+              </button>
             </div>
           )}
-          </div>
         </div>
       </div>
+
       {isFormOpen && <TransactionForm onClose={() => setIsFormOpen(false)} />}
       {isCreditFormOpen && <CreditForm onClose={() => setIsCreditFormOpen(false)} />}
-      {isFixedExpenseFormOpen && <FixedExpenseForm onClose={() => { setIsFixedExpenseFormOpen(false); setEditingFixedExpense(null); }} initialData={editingFixedExpense} />}
-      {isFixedIncomeFormOpen && <FixedIncomeForm onClose={() => { setIsFixedIncomeFormOpen(false); setEditingFixedIncome(null); }} initialData={editingFixedIncome} />}
+      {isImportOpen && <ExcelImportModal onClose={() => setIsImportOpen(false)} />}
     </div>
   );
 };
