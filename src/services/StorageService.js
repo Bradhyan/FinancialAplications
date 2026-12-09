@@ -68,6 +68,13 @@ export const isCloudDriveConfigured = () => {
   return Boolean(url && url.startsWith('http') && !url.includes('TU_DEPLOYMENT_ID'));
 };
 
+const shouldUseSameOriginProxy = () => {
+  if (cloudEndpointOverride !== null) return false;
+  if (typeof window === 'undefined' || !window.location) return false;
+  const host = window.location.hostname;
+  return host !== 'localhost' && host !== '127.0.0.1' && !host.startsWith('192.168.');
+};
+
 // -----------------------------------------------------------------------------
 // Datos precargados para el Modo Demo del portafolio (basados en tu Excel)
 // -----------------------------------------------------------------------------
@@ -272,11 +279,14 @@ class StorageServiceClass {
   // ---------------------------------------------------------------------------
   // Cliente HTTP hacia Google Apps Script (sin preflight CORS)
   // ---------------------------------------------------------------------------
-  async _callCloud(payload, { timeoutMs = 20000, retries = 1 } = {}) {
-    const url = getDriveScriptUrl();
-    if (!url) {
+  async _callCloud(payload, { timeoutMs = 25000, retries = 1 } = {}) {
+    const directUrl = getDriveScriptUrl();
+    if (!directUrl) {
       throw new Error('VITE_DRIVE_SCRIPT_URL no está configurada.');
     }
+
+    const useProxy = shouldUseSameOriginProxy();
+    const endpoint = useProxy ? '/api/vault' : directUrl;
 
     let lastError = null;
     for (let attempt = 0; attempt <= retries; attempt++) {
@@ -284,7 +294,7 @@ class StorageServiceClass {
       const timer = controller ? setTimeout(() => controller.abort(), timeoutMs) : null;
 
       try {
-        const response = await fetch(url, {
+        const response = await fetch(endpoint, {
           method: 'POST',
           redirect: 'follow',
           signal: controller ? controller.signal : undefined,
@@ -296,6 +306,15 @@ class StorageServiceClass {
         });
 
         if (!response.ok) {
+          const errText = await response.text().catch(() => '');
+          try {
+            const parsedErr = JSON.parse(errText);
+            if (parsedErr?.error) throw new Error(parsedErr.error);
+          } catch (inner) {
+            if (inner instanceof Error && inner.message && !inner.message.includes('JSON')) {
+              throw inner;
+            }
+          }
           throw new Error(`Error al conectar con Google Drive (${response.status}).`);
         }
 
