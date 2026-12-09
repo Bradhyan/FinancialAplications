@@ -272,34 +272,55 @@ class StorageServiceClass {
   // ---------------------------------------------------------------------------
   // Cliente HTTP hacia Google Apps Script (sin preflight CORS)
   // ---------------------------------------------------------------------------
-  async _callCloud(payload) {
+  async _callCloud(payload, { timeoutMs = 20000, retries = 1 } = {}) {
     const url = getDriveScriptUrl();
     if (!url) {
       throw new Error('VITE_DRIVE_SCRIPT_URL no está configurada.');
     }
 
-    const response = await fetch(url, {
-      method: 'POST',
-      redirect: 'follow',
-      headers: {
-        // text/plain evita el preflight OPTIONS que Google Apps Script no responde
-        'Content-Type': 'text/plain;charset=utf-8',
-      },
-      body: JSON.stringify(payload),
-    });
+    let lastError = null;
+    for (let attempt = 0; attempt <= retries; attempt++) {
+      const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+      const timer = controller ? setTimeout(() => controller.abort(), timeoutMs) : null;
 
-    if (!response.ok) {
-      throw new Error(`Error al conectar con Google Drive (${response.status}).`);
+      try {
+        const response = await fetch(url, {
+          method: 'POST',
+          redirect: 'follow',
+          signal: controller ? controller.signal : undefined,
+          headers: {
+            // text/plain evita el preflight OPTIONS que Google Apps Script no responde
+            'Content-Type': 'text/plain;charset=utf-8',
+          },
+          body: JSON.stringify(payload),
+        });
+
+        if (!response.ok) {
+          throw new Error(`Error al conectar con Google Drive (${response.status}).`);
+        }
+
+        const text = await response.text();
+        try {
+          return JSON.parse(text);
+        } catch {
+          throw new Error(
+            'La URL de Google Apps Script no devolvió JSON válido. Verifica que la implementación tenga acceso "Cualquier persona".'
+          );
+        }
+      } catch (err) {
+        const isAbort = err?.name === 'AbortError' || err?.name === 'TimeoutError';
+        lastError = isAbort
+          ? new Error('Google Drive tardó demasiado en responder. Intenta nuevamente en unos segundos.')
+          : err;
+        if (!isAbort || attempt >= retries) {
+          throw lastError;
+        }
+      } finally {
+        if (timer) clearTimeout(timer);
+      }
     }
 
-    const text = await response.text();
-    try {
-      return JSON.parse(text);
-    } catch {
-      throw new Error(
-        'La URL de Google Apps Script no devolvió JSON válido. Verifica que la implementación tenga acceso "Cualquier persona".'
-      );
-    }
+    throw lastError || new Error('Error de conexión con Google Drive.');
   }
 
   // ---------------------------------------------------------------------------

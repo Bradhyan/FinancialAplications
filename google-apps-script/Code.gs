@@ -42,17 +42,32 @@ function getOrCreateFolder_() {
 }
 
 function getOrCreateVaultFile_() {
+  var props = PropertiesService.getScriptProperties();
+  var cachedId = props.getProperty('vault_file_id');
+  if (cachedId) {
+    try {
+      var cachedFile = DriveApp.getFileById(cachedId);
+      if (cachedFile && !cachedFile.isTrashed()) {
+        return cachedFile;
+      }
+    } catch (ignore) {}
+  }
+
   var folder = getOrCreateFolder_();
   var files = folder.getFilesByName(VAULT_FILENAME);
   if (files.hasNext()) {
-    return files.next();
+    var existing = files.next();
+    props.setProperty('vault_file_id', existing.getId());
+    return existing;
   }
   var initial = {
     version: 2,
     createdAt: new Date().toISOString(),
     users: {},
   };
-  return folder.createFile(VAULT_FILENAME, JSON.stringify(initial, null, 2), MimeType.PLAIN_TEXT);
+  var created = folder.createFile(VAULT_FILENAME, JSON.stringify(initial, null, 2), MimeType.PLAIN_TEXT);
+  props.setProperty('vault_file_id', created.getId());
+  return created;
 }
 
 function readVault_(file) {
@@ -191,12 +206,23 @@ function doGet() {
  */
 function doPost(e) {
   var lock = LockService.getScriptLock();
+  var hasLock = false;
   try {
-    lock.waitLock(15000);
-
     var rawBody = e && e.postData && e.postData.contents ? e.postData.contents : '{}';
     var body = JSON.parse(rawBody);
     var action = body.action;
+
+    // Solo adquirir LockService para operaciones de escritura (evita bloqueos en login/lectura)
+    var writeActions = {
+      register: true,
+      upgradeEnvelope: true,
+      saveVault: true,
+      completePasswordReset: true,
+    };
+    if (writeActions[action]) {
+      lock.waitLock(12000);
+      hasLock = true;
+    }
 
     var file = getOrCreateVaultFile_();
     var vault = readVault_(file);
@@ -582,8 +608,10 @@ function doPost(e) {
   } catch (err) {
     return jsonResponse({ ok: false, code: 'SERVER_ERROR', error: String(err) });
   } finally {
-    try {
-      lock.releaseLock();
-    } catch (ignore) {}
+    if (hasLock) {
+      try {
+        lock.releaseLock();
+      } catch (ignore) {}
+    }
   }
 }
