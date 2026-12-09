@@ -5,6 +5,106 @@ import { formatCurrency } from '../utils/currency';
 import ExcelImportModal from '../components/ExcelImportModal';
 import './Budget.css';
 
+/**
+ * Fila inline dentro de cada tabla de Presupuesto para agregar nuevos ítems directamente en ese grupo.
+ */
+const InlineAddSectionItem = ({ tipo, grupo, isDebtGroup = false, placeholder, onAdd }) => {
+  const [open, setOpen] = useState(false);
+  const [categoria, setCategoria] = useState('');
+  const [clasificacion, setClasificacion] = useState(isDebtGroup ? 'DEUDA' : 'E');
+  const [periodicidad, setPeriodicidad] = useState('Mensual');
+  const [monto, setMonto] = useState('');
+
+  const handleSubmit = (e) => {
+    e.preventDefault();
+    if (!categoria.trim()) return;
+    onAdd({
+      tipo,
+      grupo,
+      categoria: categoria.trim(),
+      clasificacion: tipo === 'gasto' ? (isDebtGroup ? 'DEUDA' : clasificacion) : null,
+      periodicidad,
+      monto_periodico: parseFloat(monto) || 0,
+    });
+    setCategoria('');
+    setMonto('');
+    setOpen(false);
+  };
+
+  if (!open) {
+    return (
+      <button
+        type="button"
+        className="card-inline-add-trigger"
+        onClick={() => setOpen(true)}
+      >
+        + Agregar nuevo
+      </button>
+    );
+  }
+
+  return (
+    <form onSubmit={handleSubmit} className="card-inline-add-form">
+      <input
+        type="text"
+        placeholder={placeholder || 'Nombre del rubro'}
+        value={categoria}
+        onChange={(e) => setCategoria(e.target.value)}
+        autoFocus
+        required
+      />
+
+      {tipo === 'gasto' && !isDebtGroup && (
+        <select
+          className="inline-select compact"
+          value={clasificacion}
+          onChange={(e) => setClasificacion(e.target.value)}
+        >
+          <option value="E">E</option>
+          <option value="NE">NE</option>
+        </select>
+      )}
+
+      <select
+        className="inline-select"
+        value={periodicidad}
+        onChange={(e) => setPeriodicidad(e.target.value)}
+      >
+        {PERIODICIDADES.map((p) => (
+          <option key={p} value={p}>
+            {p}
+          </option>
+        ))}
+      </select>
+
+      <input
+        type="number"
+        min="0"
+        step="any"
+        className="inline-number"
+        placeholder="Monto"
+        value={monto}
+        onChange={(e) => setMonto(e.target.value)}
+      />
+
+      <button type="submit" className="mini-add-confirm">
+        Guardar
+      </button>
+      <button
+        type="button"
+        className="mini-add-cancel"
+        onClick={() => {
+          setOpen(false);
+          setCategoria('');
+          setMonto('');
+        }}
+      >
+        ×
+      </button>
+    </form>
+  );
+};
+
 const Budget = () => {
   const {
     presupuestos,
@@ -22,14 +122,6 @@ const Budget = () => {
 
   const [activeTab, setActiveTab] = useState('anual'); // 'anual' | 'flujo6'
   const [showImportModal, setShowImportModal] = useState(false);
-  const [newItem, setNewItem] = useState({
-    tipo: 'gasto',
-    grupo: 'Hogar',
-    categoria: '',
-    clasificacion: 'E',
-    periodicidad: 'Mensual',
-    monto_periodico: '',
-  });
   const [feedback, setFeedback] = useState('');
 
   const fmt = (val) => formatCurrency(val, moneda);
@@ -57,22 +149,12 @@ const Budget = () => {
     return map;
   }, [presupuestos]);
 
-  const handleAddItem = (e) => {
-    e.preventDefault();
-    if (!newItem.categoria.trim()) return;
-    addBudgetItem({
-      ...newItem,
-      monto_periodico: parseFloat(newItem.monto_periodico) || 0,
-    });
-    setNewItem((prev) => ({ ...prev, categoria: '', monto_periodico: '' }));
-  };
-
   const handleApplyToMonth = () => {
     const count = seedMovementsFromBudget(selectedMonth);
     setFeedback(
       count > 0
-        ? `Se registraron ${count} movimientos para ${selectedMonth} a partir de tu presupuesto.`
-        : 'No hay rubros con monto mayor a 0 en el presupuesto para registrar.'
+        ? `Se sincronizaron ${count} rubros del presupuesto con Cuenta Principal y el Dashboard de ${selectedMonth}.`
+        : 'No hay rubros con monto mayor a 0 en el presupuesto para sincronizar.'
     );
     setTimeout(() => setFeedback(''), 4500);
   };
@@ -83,8 +165,9 @@ const Budget = () => {
         <div className="page-title">
           <h1>Presupuesto y Flujo de Caja</h1>
           <p>
-            Espejo interactivo de tus hojas de Excel: <strong>Presupuesto Mensual y Anual</strong> y{' '}
-            <strong>Flujo de caja (6 meses)</strong>.
+            Cada valor que registres aquí se sincroniza automáticamente con tu{' '}
+            <strong>Dashboard</strong>, <strong>Cuenta Principal</strong> y{' '}
+            <strong>Movimientos de {selectedMonth}</strong>.
           </p>
         </div>
 
@@ -105,15 +188,20 @@ const Budget = () => {
           >
             Exportar Excel
           </button>
-          <button type="button" className="primary-button" onClick={handleApplyToMonth}>
-            Aplicar a {selectedMonth}
+          <button
+            type="button"
+            className="primary-button"
+            onClick={handleApplyToMonth}
+            title="Re-sincroniza todos los rubros del presupuesto en el mes seleccionado"
+          >
+            Sincronizar {selectedMonth}
           </button>
         </div>
       </div>
 
       {feedback && <div className="budget-feedback glass-panel">{feedback}</div>}
 
-      {/* Tarjetas Resumen (Flujo de Caja Actual / Con Ahorro / E-NE-Deuda) */}
+      {/* Tarjetas Resumen */}
       <div className="budget-summary-grid">
         <div className="glass-panel budget-kpi-card">
           <h4>Flujo de Caja Actual</h4>
@@ -192,73 +280,6 @@ const Budget = () => {
 
       {activeTab === 'anual' ? (
         <>
-          {/* Formulario rápido para añadir nuevo rubro */}
-          <form onSubmit={handleAddItem} className="glass-panel budget-add-form">
-            <select
-              value={newItem.tipo}
-              onChange={(e) => setNewItem({ ...newItem, tipo: e.target.value })}
-            >
-              <option value="gasto">Gasto</option>
-              <option value="ingreso">Ingreso</option>
-              <option value="ahorro">Ahorro</option>
-            </select>
-
-            {newItem.tipo === 'gasto' && (
-              <select
-                value={newItem.grupo}
-                onChange={(e) => setNewItem({ ...newItem, grupo: e.target.value })}
-              >
-                {GRUPOS_GASTO.map((g) => (
-                  <option key={g} value={g}>
-                    {g}
-                  </option>
-                ))}
-              </select>
-            )}
-
-            <input
-              type="text"
-              placeholder="Nuevo concepto (ej. Gimnasio, Freelance)"
-              value={newItem.categoria}
-              onChange={(e) => setNewItem({ ...newItem, categoria: e.target.value })}
-              required
-            />
-
-            {newItem.tipo === 'gasto' && newItem.grupo !== 'Créditos/ Deudas' && (
-              <select
-                value={newItem.clasificacion}
-                onChange={(e) => setNewItem({ ...newItem, clasificacion: e.target.value })}
-              >
-                <option value="E">Esencial (E)</option>
-                <option value="NE">No Esencial (NE)</option>
-              </select>
-            )}
-
-            <select
-              value={newItem.periodicidad}
-              onChange={(e) => setNewItem({ ...newItem, periodicidad: e.target.value })}
-            >
-              {PERIODICIDADES.map((p) => (
-                <option key={p} value={p}>
-                  {p}
-                </option>
-              ))}
-            </select>
-
-            <input
-              type="number"
-              min="0"
-              step="any"
-              placeholder="Monto"
-              value={newItem.monto_periodico}
-              onChange={(e) => setNewItem({ ...newItem, monto_periodico: e.target.value })}
-            />
-
-            <button type="submit" className="primary-button">
-              + Añadir Rubro
-            </button>
-          </form>
-
           {/* Ingresos y Ahorro */}
           <div className="budget-two-col">
             <div className="glass-panel budget-section-card">
@@ -319,6 +340,12 @@ const Budget = () => {
                   </tbody>
                 </table>
               </div>
+              <InlineAddSectionItem
+                tipo="ingreso"
+                grupo="Ingresos"
+                placeholder="Nuevo ingreso (ej. Freelance, Arriendo recibido)"
+                onAdd={addBudgetItem}
+              />
             </div>
 
             <div className="glass-panel budget-section-card">
@@ -379,10 +406,16 @@ const Budget = () => {
                   </tbody>
                 </table>
               </div>
+              <InlineAddSectionItem
+                tipo="ahorro"
+                grupo="Ahorro"
+                placeholder="Nueva meta (ej. Fondo de emergencia, Viaje)"
+                onAdd={addBudgetItem}
+              />
             </div>
           </div>
 
-          {/* Grupos de Gastos (Hogar, Comida, Transporte, Créditos/Deudas, Entretenimiento, Familia) */}
+          {/* Grupos de Gastos */}
           <div className="budget-groups-grid">
             {Object.entries(gastosByGroup).map(([groupName, items]) => {
               const totalMensual = items.reduce((sum, i) => sum + (Number(i.limite_mensual) || 0), 0);
@@ -469,6 +502,17 @@ const Budget = () => {
                       </tbody>
                     </table>
                   </div>
+                  <InlineAddSectionItem
+                    tipo="gasto"
+                    grupo={groupName}
+                    isDebtGroup={isDebtGroup}
+                    placeholder={
+                      isDebtGroup
+                        ? 'Nuevo crédito o deuda (ej. Préstamo libre inversión)'
+                        : `Nuevo gasto en ${groupName}`
+                    }
+                    onAdd={addBudgetItem}
+                  />
                 </div>
               );
             })}

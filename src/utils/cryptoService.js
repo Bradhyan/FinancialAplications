@@ -136,6 +136,40 @@ export const importKeyFromBase64 = async (rawB64) => {
 };
 
 /**
+ * Genera una clave maestra aleatoria AES-256-GCM (DEK) para cifrar los datos del usuario.
+ */
+export const generateRandomAesKey = async () => {
+  const subtle = getSubtle();
+  if (!subtle) {
+    throw new Error('Web Crypto API no está disponible. Usa HTTPS o localhost.');
+  }
+  return subtle.generateKey(
+    { name: 'AES-GCM', length: 256 },
+    true,
+    ['encrypt', 'decrypt']
+  );
+};
+
+/**
+ * Envuelve (cifra) una clave DEK usando una clave KEK derivada de la contraseña.
+ */
+export const wrapAesKeyWithKek = async (dek, kek) => {
+  const rawDekB64 = await exportKeyToBase64(dek);
+  return encryptJsonPayload({ dek: rawDekB64 }, kek);
+};
+
+/**
+ * Desenvuelve (descifra) una clave DEK cifrada con la KEK del usuario.
+ */
+export const unwrapAesKeyWithKek = async (wrappedEnvelope, kek) => {
+  const payload = await decryptJsonPayload(wrappedEnvelope, kek);
+  if (!payload?.dek) {
+    throw new Error('Envoltura de clave inválida.');
+  }
+  return importKeyFromBase64(payload.dek);
+};
+
+/**
  * Cifra un objeto JSON usando AES-256-GCM con IV aleatorio de 12 bytes.
  */
 export const encryptJsonPayload = async (data, cryptoKey) => {

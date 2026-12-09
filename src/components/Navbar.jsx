@@ -8,7 +8,7 @@ import './Navbar.css';
 
 export default function Navbar() {
   const { currentUser, logout } = useAuth();
-  const { saveState, moneda, updateCurrency, exportToExcel, resetDemoData } = useFinance();
+  const { saveState, moneda, updateCurrency, exportToExcel, resetDemoData, syncNow } = useFinance();
   const [showImportModal, setShowImportModal] = useState(false);
 
   const initial = currentUser?.name ? currentUser.name.charAt(0).toUpperCase() : 'U';
@@ -87,29 +87,43 @@ export default function Navbar() {
                   <span className="sync-text">Demo · Reiniciar</span>
                 </button>
               ) : (
-                <div
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (saveState.cloudEnabled) syncNow().catch(() => {});
+                  }}
                   className={`sync-pill ${
-                    saveState.status === 'error'
+                    saveState.status === 'error' || saveState.status === 'conflict'
                       ? 'error'
-                      : saveState.status === 'saving'
+                      : saveState.status === 'saving' ||
+                          saveState.status === 'syncing' ||
+                          saveState.status === 'pending'
                         ? 'syncing'
                         : 'synced'
                   }`}
                   title={
-                    saveState.lastSavedAt
-                      ? `Cifrado AES-256-GCM en localStorage · Último guardado: ${new Date(saveState.lastSavedAt).toLocaleString()}`
-                      : 'Datos cifrados con AES-256-GCM en tu navegador'
+                    saveState.cloudEnabled
+                      ? saveState.lastSavedAt
+                        ? `Google Drive + AES-256-GCM · Última sincronización: ${new Date(saveState.lastSavedAt).toLocaleString()} (clic para sincronizar ahora)`
+                        : 'Sincronización automática con Google Drive (AES-256-GCM)'
+                      : 'Modo local cifrado AES-256-GCM (configura VITE_DRIVE_SCRIPT_URL en .env para multi-navegador)'
                   }
                 >
                   <span className="sync-dot" />
                   <span className="sync-text">
-                    {saveState.status === 'error'
-                      ? 'Error al guardar'
-                      : saveState.status === 'saving'
-                        ? 'Cifrando...'
-                        : 'Cifrado AES-256'}
+                    {saveState.status === 'conflict'
+                      ? 'Conflicto Drive'
+                      : saveState.status === 'error'
+                        ? 'Error Drive'
+                        : saveState.status === 'syncing'
+                          ? 'Sincronizando...'
+                          : saveState.status === 'pending' || saveState.status === 'saving'
+                            ? 'Cifrando...'
+                            : saveState.cloudEnabled
+                              ? 'Drive · AES-256'
+                              : 'Local · AES-256'}
                   </span>
-                </div>
+                </button>
               )}
 
               <span className="navbar-user-name">{currentUser.name || 'Usuario'}</span>

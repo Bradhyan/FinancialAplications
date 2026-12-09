@@ -227,6 +227,10 @@ export const normalizeDatabase = (raw) => {
     version: raw.metadata?.version || DB_SCHEMA_VERSION,
     ultima_sincronizacion: raw.metadata?.ultima_sincronizacion || null,
     moneda: raw.metadata?.moneda || 'COP',
+    presupuestos_omitidos:
+      raw.metadata?.presupuestos_omitidos && typeof raw.metadata.presupuestos_omitidos === 'object'
+        ? raw.metadata.presupuestos_omitidos
+        : {},
   };
 
   const cuentas =
@@ -287,6 +291,7 @@ export const normalizeDatabase = (raw) => {
           descripcion: String(m.descripcion ?? m.title ?? '').trim(),
           credito_id: m.credito_id || null,
           cuota_numero: m.cuota_numero ?? null,
+          presupuesto_id: m.presupuesto_id || null,
         };
       })
     : [];

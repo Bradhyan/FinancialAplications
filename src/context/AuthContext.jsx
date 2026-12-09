@@ -1,6 +1,6 @@
 /* eslint-disable react-refresh/only-export-components */
 import React, { createContext, useContext, useState, useEffect, useCallback } from 'react';
-import StorageService from '../services/StorageService';
+import StorageService, { isCloudDriveConfigured } from '../services/StorageService';
 
 const AuthContext = createContext();
 
@@ -55,6 +55,14 @@ export const AuthProvider = ({ children }) => {
     return res;
   }, []);
 
+  const requestPasswordReset = useCallback(async (email) => {
+    return StorageService.requestPasswordReset(email);
+  }, []);
+
+  const resetPasswordWithCode = useCallback(async ({ email, code, newPassword }) => {
+    return StorageService.resetPasswordWithCode({ email, code, newPassword });
+  }, []);
+
   /**
    * Cierra sesión borrando la clave AES de RAM/sessionStorage,
    * conservando intactos los datos cifrados del usuario en localStorage.
@@ -71,7 +79,10 @@ export const AuthProvider = ({ children }) => {
         login,
         register,
         enterDemoMode,
+        requestPasswordReset,
+        resetPasswordWithCode,
         logout,
+        isCloudConfigured: isCloudDriveConfigured(),
         registeredUsersCount: StorageService.getRegisteredUsersCount(),
       }}
     >

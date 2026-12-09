@@ -193,6 +193,74 @@
   color: var(--danger);
 }
 
+.card-inline-add-trigger {
+  margin-top: 6px;
+  padding: 9px 12px;
+  border-radius: 8px;
+  border: 1px dashed rgba(255, 255, 255, 0.16);
+  background: rgba(255, 255, 255, 0.02);
+  color: #a5b4fc;
+  font-size: 0.84rem;
+  font-weight: 500;
+  text-align: left;
+  transition: var(--transition);
+}
+
+.card-inline-add-trigger:hover {
+  border-color: var(--accent-primary);
+  background: rgba(99, 102, 241, 0.1);
+}
+
+.card-inline-add-form {
+  margin-top: 6px;
+  padding: 10px;
+  border-radius: 8px;
+  background: rgba(99, 102, 241, 0.08);
+  border: 1px solid rgba(99, 102, 241, 0.3);
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+  align-items: center;
+}
+
+.card-inline-add-form input[type='text'] {
+  flex: 1 1 160px;
+  padding: 6px 10px;
+  border-radius: 6px;
+  border: 1px solid var(--border-glass);
+  background: rgba(0, 0, 0, 0.3);
+  color: var(--text-main);
+  font-size: 0.84rem;
+}
+
+.mini-add-confirm {
+  padding: 6px 12px;
+  border-radius: 6px;
+  background: var(--accent-primary);
+  color: #fff;
+  font-size: 0.82rem;
+  font-weight: 500;
+}
+
+.mini-add-confirm:hover {
+  background: var(--accent-primary-hover);
+}
+
+.mini-add-cancel {
+  width: 28px;
+  height: 28px;
+  border-radius: 6px;
+  color: var(--text-muted);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.mini-add-cancel:hover {
+  background: var(--danger-bg);
+  color: var(--danger);
+}
+
 .section-divider-row td {
   background: rgba(99, 102, 241, 0.1);
   color: #a5b4fc;

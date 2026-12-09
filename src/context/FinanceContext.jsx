@@ -1,7 +1,7 @@
 /* eslint-disable react-refresh/only-export-components */
 import React, { createContext, useContext, useState, useEffect, useMemo, useCallback } from 'react';
 import { useAuth } from './AuthContext';
-import StorageService from '../services/StorageService';
+import StorageService, { DEMO_USER_ID } from '../services/StorageService';
 import {
   createDefaultDatabase,
   generateId,
@@ -22,6 +22,126 @@ import { generateAmortizationSchedule } from '../utils/amortization';
 const FinanceContext = createContext();
 
 export const useFinance = () => useContext(FinanceContext);
+
+const getMainAccountId = (cuentas = []) => {
+  const principal = cuentas.find((c) => c.id === 'cta-principal' || /principal/i.test(c.nombre));
+  return principal?.id || cuentas[0]?.id || 'cta-principal';
+};
+
+const buildMovementFromBudget = (budgetItem, targetMonth, cuentaId, existingId = null) => ({
+  id: existingId || generateId('mov'),
+  fecha: `${targetMonth}-01`,
+  tipo: budgetItem.tipo,
+  categoria: budgetItem.tipo === 'ingreso' ? budgetItem.categoria : budgetItem.grupo,
+  subcategoria: budgetItem.tipo === 'gasto' ? budgetItem.categoria : null,
+  clasificacion: budgetItem.tipo === 'gasto' ? budgetItem.clasificacion : null,
+  cuenta_id: cuentaId,
+  cuenta_destino_id: null,
+  monto: Number(budgetItem.limite_mensual) || 0,
+  descripcion:
+    budgetItem.periodicidad && budgetItem.periodicidad !== 'Mensual'
+      ? `${budgetItem.categoria} (${budgetItem.periodicidad})`
+      : budgetItem.categoria,
+  credito_id: null,
+  cuota_numero: null,
+  presupuesto_id: budgetItem.id,
+});
+
+/**
+ * Sincroniza un rubro individual de Presupuesto con su movimiento del mes en Cuenta Principal.
+ */
+const upsertBudgetMovementForMonth = (prevDb, budgetItem, targetMonth) => {
+  if (!budgetItem || (budgetItem.tipo !== 'ingreso' && budgetItem.tipo !== 'gasto')) {
+    return prevDb;
+  }
+
+  const mainAccountId = getMainAccountId(prevDb.cuentas);
+  const montoMensual = Number(budgetItem.limite_mensual) || 0;
+
+  // Quitar de omitidos si el usuario lo editó o agregó explícitamente
+  const prevOmitidos = prevDb.metadata?.presupuestos_omitidos || {};
+  const monthOmitidos = (prevOmitidos[targetMonth] || []).filter((id) => id !== budgetItem.id);
+  const nextOmitidos = { ...prevOmitidos, [targetMonth]: monthOmitidos };
+
+  const existingIdx = prevDb.movimientos.findIndex(
+    (m) => m.presupuesto_id === budgetItem.id && m.fecha && m.fecha.startsWith(targetMonth)
+  );
+
+  let nextMovimientos = [...prevDb.movimientos];
+
+  if (montoMensual <= 0) {
+    if (existingIdx !== -1) {
+      nextMovimientos.splice(existingIdx, 1);
+    }
+  } else if (existingIdx !== -1) {
+    const existing = nextMovimientos[existingIdx];
+    nextMovimientos[existingIdx] = {
+      ...buildMovementFromBudget(budgetItem, targetMonth, existing.cuenta_id || mainAccountId, existing.id),
+      fecha: existing.fecha,
+    };
+  } else {
+    const created = buildMovementFromBudget(budgetItem, targetMonth, mainAccountId);
+    nextMovimientos = [created, ...nextMovimientos].sort((a, b) => b.fecha.localeCompare(a.fecha));
+  }
+
+  return {
+    ...prevDb,
+    metadata: {
+      ...prevDb.metadata,
+      presupuestos_omitidos: nextOmitidos,
+    },
+    movimientos: nextMovimientos,
+  };
+};
+
+/**
+ * Al cargar la base de datos de un usuario real, asegura que los rubros con monto > 0
+ * ya cargados en Presupuesto estén reflejados en Movimientos y Cuenta Principal para el mes actual.
+ */
+const withBudgetMovementsSynced = (rawDb, targetMonth, skipAutoSync = false) => {
+  if (skipAutoSync || !rawDb?.presupuestos?.length) {
+    return { data: rawDb, changed: false };
+  }
+
+  const mainAccountId = getMainAccountId(rawDb.cuentas);
+  const omitted = new Set(rawDb.metadata?.presupuestos_omitidos?.[targetMonth] || []);
+  const monthMovs = rawDb.movimientos.filter((m) => m.fecha && m.fecha.startsWith(targetMonth));
+
+  const missingMovs = [];
+  rawDb.presupuestos.forEach((item) => {
+    if ((item.tipo !== 'ingreso' && item.tipo !== 'gasto') || !(Number(item.limite_mensual) > 0)) {
+      return;
+    }
+    if (omitted.has(item.id)) return;
+
+    const alreadyLinked = monthMovs.some((m) => m.presupuesto_id === item.id);
+    if (alreadyLinked) return;
+
+    // Evitar duplicar si el usuario ya aplicó manualmente el mismo rubro antes de esta versión
+    const sameLegacyExists = monthMovs.some(
+      (m) =>
+        m.tipo === item.tipo &&
+        m.categoria === (item.tipo === 'ingreso' ? item.categoria : item.grupo) &&
+        (item.tipo === 'ingreso' || m.subcategoria === item.categoria) &&
+        Math.abs(Number(m.monto) - Number(item.limite_mensual)) < 0.02
+    );
+    if (sameLegacyExists) return;
+
+    missingMovs.push(buildMovementFromBudget(item, targetMonth, mainAccountId));
+  });
+
+  if (missingMovs.length === 0) return { data: rawDb, changed: false };
+
+  return {
+    changed: true,
+    data: {
+      ...rawDb,
+      movimientos: [...missingMovs, ...rawDb.movimientos].sort((a, b) =>
+        b.fecha.localeCompare(a.fecha)
+      ),
+    },
+  };
+};
 
 const withDueCreditInstallments = (rawDb) => {
   if (!rawDb?.creditos?.length) return { data: rawDb, changed: false };
@@ -44,12 +164,13 @@ const withDueCreditInstallments = (rawDb) => {
             categoria: 'Créditos/ Deudas',
             subcategoria: credit.titulo,
             clasificacion: 'DEUDA',
-            cuenta_id: credit.cuenta_id || rawDb.cuentas[0]?.id,
+            cuenta_id: credit.cuenta_id || getMainAccountId(rawDb.cuentas),
             cuenta_destino_id: null,
             monto: Number(inst.installmentAmount.toFixed(2)),
             descripcion: `Cuota ${inst.installmentNumber}/${credit.cuotas}: ${credit.titulo}`,
             credito_id: credit.id,
             cuota_numero: inst.installmentNumber,
+            presupuesto_id: null,
           });
         }
       }
@@ -69,48 +190,48 @@ const withDueCreditInstallments = (rawDb) => {
   };
 };
 
-const loadUserDb = (userId) => {
+const loadUserDb = (userId, targetMonth) => {
   if (!userId) return createDefaultDatabase();
   const raw = StorageService.readUserDatabase(userId);
-  const { data, changed } = withDueCreditInstallments(raw);
-  return changed ? StorageService.writeUserDatabase(userId, data) : data;
+  const step1 = withDueCreditInstallments(raw);
+  const step2 = withBudgetMovementsSynced(step1.data, targetMonth, userId === DEMO_USER_ID);
+  const changed = step1.changed || step2.changed;
+  return changed ? StorageService.writeUserDatabase(userId, step2.data) : step2.data;
 };
 
 export const FinanceProvider = ({ children }) => {
   const { currentUser } = useAuth();
   const userId = currentUser?.id || null;
 
+  const [selectedMonth, setSelectedMonth] = useState(() => new Date().toISOString().substring(0, 7));
   const [dbState, setDbState] = useState(() => ({
     ownerId: userId,
-    data: loadUserDb(userId),
+    data: loadUserDb(userId, new Date().toISOString().substring(0, 7)),
   }));
   const [saveState, setSaveState] = useState(() => StorageService.getSaveState());
-  const [selectedMonth, setSelectedMonth] = useState(() => new Date().toISOString().substring(0, 7));
 
   useEffect(() => {
     return StorageService.subscribeSaveState(setSaveState);
   }, []);
 
-  // Derivar la base de datos activa del usuario autenticado (sin cascading effects)
   const db = useMemo(() => {
     if (dbState.ownerId === userId) {
       return dbState.data;
     }
-    return loadUserDb(userId);
-  }, [dbState, userId]);
+    return loadUserDb(userId, selectedMonth);
+  }, [dbState, userId, selectedMonth]);
 
-  // Mutación inmediata (0 ms) persistida bajo el userId activo en localStorage
   const commitDb = useCallback(
     (updater) => {
       if (!userId) return;
       setDbState((prev) => {
-        const current = prev.ownerId === userId ? prev.data : loadUserDb(userId);
+        const current = prev.ownerId === userId ? prev.data : loadUserDb(userId, selectedMonth);
         const next = typeof updater === 'function' ? updater(current) : updater;
         const saved = StorageService.writeUserDatabase(userId, next);
         return { ownerId: userId, data: saved };
       });
     },
-    [userId]
+    [userId, selectedMonth]
   );
 
   // ---------------------------------------------------------------------------
@@ -246,12 +367,13 @@ export const FinanceProvider = ({ children }) => {
           tipo === 'gasto'
             ? mov.clasificacion || (mov.categoria === 'Créditos/ Deudas' ? 'DEUDA' : 'NE')
             : null,
-        cuenta_id: mov.cuenta_id || db.cuentas[0]?.id,
+        cuenta_id: mov.cuenta_id || getMainAccountId(db.cuentas),
         cuenta_destino_id: tipo === 'transferencia' ? mov.cuenta_destino_id || null : null,
         monto: Math.abs(Number(mov.monto) || 0),
         descripcion: String(mov.descripcion || '').trim(),
         credito_id: mov.credito_id || null,
         cuota_numero: mov.cuota_numero ?? null,
+        presupuesto_id: mov.presupuesto_id || null,
       };
 
       commitDb((prev) => ({
@@ -265,16 +387,37 @@ export const FinanceProvider = ({ children }) => {
 
   const deleteMovement = useCallback(
     (id) => {
-      commitDb((prev) => ({
-        ...prev,
-        movimientos: prev.movimientos.filter((m) => m.id !== id),
-      }));
+      commitDb((prev) => {
+        const target = prev.movimientos.find((m) => m.id === id);
+        let nextMetadata = prev.metadata;
+
+        if (target?.presupuesto_id && target.fecha) {
+          const month = target.fecha.substring(0, 7);
+          const prevOmitidos = prev.metadata?.presupuestos_omitidos || {};
+          const existingList = prevOmitidos[month] || [];
+          if (!existingList.includes(target.presupuesto_id)) {
+            nextMetadata = {
+              ...prev.metadata,
+              presupuestos_omitidos: {
+                ...prevOmitidos,
+                [month]: [...existingList, target.presupuesto_id],
+              },
+            };
+          }
+        }
+
+        return {
+          ...prev,
+          metadata: nextMetadata,
+          movimientos: prev.movimientos.filter((m) => m.id !== id),
+        };
+      });
     },
     [commitDb]
   );
 
   // ---------------------------------------------------------------------------
-  // CRUD Presupuestos (Hoja 1 + Hoja 2 del Excel)
+  // CRUD Presupuestos (con sincronización automática a Movimientos y Cuenta Principal)
   // ---------------------------------------------------------------------------
   const addBudgetItem = useCallback(
     (item) => {
@@ -284,12 +427,13 @@ export const FinanceProvider = ({ children }) => {
       const tipo = ['ingreso', 'gasto', 'ahorro'].includes(item.tipo) ? item.tipo : 'gasto';
       const grupo =
         tipo === 'ingreso' ? 'Ingresos' : tipo === 'ahorro' ? 'Ahorro' : item.grupo || 'Hogar';
+      const cleanCategory = String(item.categoria || 'Otro').trim();
 
       const newBudget = {
         id: generateId('pres'),
         tipo,
         grupo,
-        categoria: String(item.categoria || 'Otro').trim(),
+        categoria: cleanCategory,
         clasificacion:
           tipo === 'gasto'
             ? grupo === 'Créditos/ Deudas'
@@ -303,20 +447,52 @@ export const FinanceProvider = ({ children }) => {
         flujo_6_meses: Array(6).fill(limiteMensual),
       };
 
-      commitDb((prev) => ({
-        ...prev,
-        presupuestos: [...prev.presupuestos, newBudget],
-      }));
+      commitDb((prev) => {
+        // También registra la nueva categoría/subcategoría para formularios de movimientos
+        let nextCategorias = prev.categorias;
+        if (tipo === 'ingreso' && !prev.categorias.ingresos.includes(cleanCategory)) {
+          nextCategorias = {
+            ...prev.categorias,
+            ingresos: [...prev.categorias.ingresos, cleanCategory],
+          };
+        } else if (tipo === 'gasto') {
+          const exists = prev.categorias.gastos.some(
+            (g) => g.grupo === grupo && g.nombre.toLowerCase() === cleanCategory.toLowerCase()
+          );
+          if (!exists) {
+            nextCategorias = {
+              ...prev.categorias,
+              gastos: [
+                ...prev.categorias.gastos,
+                {
+                  id: generateId('cat'),
+                  grupo,
+                  nombre: cleanCategory,
+                  clasificacion: newBudget.clasificacion || 'NE',
+                },
+              ],
+            };
+          }
+        }
+
+        const withBudget = {
+          ...prev,
+          categorias: nextCategorias,
+          presupuestos: [...prev.presupuestos, newBudget],
+        };
+
+        return upsertBudgetMovementForMonth(withBudget, newBudget, selectedMonth);
+      });
       return newBudget;
     },
-    [commitDb]
+    [commitDb, selectedMonth]
   );
 
   const updateBudgetItem = useCallback(
     (id, patch) => {
-      commitDb((prev) => ({
-        ...prev,
-        presupuestos: prev.presupuestos.map((p) => {
+      commitDb((prev) => {
+        let updatedItem = null;
+        const nextPresupuestos = prev.presupuestos.map((p) => {
           if (p.id !== id) return p;
           const periodicidad = patch.periodicidad
             ? normalizePeriodicidad(patch.periodicidad)
@@ -335,7 +511,7 @@ export const FinanceProvider = ({ children }) => {
             patch.flujo_6_meses ||
             (wasUniform ? Array(6).fill(nextLimiteMensual) : p.flujo_6_meses);
 
-          return {
+          updatedItem = {
             ...p,
             ...patch,
             periodicidad,
@@ -343,10 +519,16 @@ export const FinanceProvider = ({ children }) => {
             limite_mensual: nextLimiteMensual,
             flujo_6_meses: nextFlujo,
           };
-        }),
-      }));
+          return updatedItem;
+        });
+
+        const withBudget = { ...prev, presupuestos: nextPresupuestos };
+        return updatedItem
+          ? upsertBudgetMovementForMonth(withBudget, updatedItem, selectedMonth)
+          : withBudget;
+      });
     },
-    [commitDb]
+    [commitDb, selectedMonth]
   );
 
   const updateBudgetSixMonthCell = useCallback(
@@ -373,47 +555,30 @@ export const FinanceProvider = ({ children }) => {
       commitDb((prev) => ({
         ...prev,
         presupuestos: prev.presupuestos.filter((p) => p.id !== id),
+        movimientos: prev.movimientos.filter(
+          (m) => !(m.presupuesto_id === id && m.fecha && m.fecha.startsWith(selectedMonth))
+        ),
       }));
     },
-    [commitDb]
+    [commitDb, selectedMonth]
   );
 
   const seedMovementsFromBudget = useCallback(
     (targetMonth = selectedMonth) => {
-      const fecha = `${targetMonth}-01`;
-      const defaultAccountId = db.cuentas[0]?.id;
-      const generated = [];
-
-      db.presupuestos.forEach((p) => {
-        if ((p.tipo === 'ingreso' || p.tipo === 'gasto') && p.limite_mensual > 0) {
-          generated.push({
-            id: generateId('mov'),
-            fecha,
-            tipo: p.tipo,
-            categoria: p.tipo === 'ingreso' ? p.categoria : p.grupo,
-            subcategoria: p.tipo === 'gasto' ? p.categoria : null,
-            clasificacion: p.clasificacion,
-            cuenta_id: defaultAccountId,
-            cuenta_destino_id: null,
-            monto: Number(p.limite_mensual),
-            descripcion: `${p.categoria} (desde presupuesto ${p.periodicidad})`,
-            credito_id: null,
-            cuota_numero: null,
-          });
-        }
+      let count = 0;
+      commitDb((prev) => {
+        let next = prev;
+        prev.presupuestos.forEach((p) => {
+          if ((p.tipo === 'ingreso' || p.tipo === 'gasto') && Number(p.limite_mensual) > 0) {
+            next = upsertBudgetMovementForMonth(next, p, targetMonth);
+            count += 1;
+          }
+        });
+        return next;
       });
-
-      if (generated.length > 0) {
-        commitDb((prev) => ({
-          ...prev,
-          movimientos: [...generated, ...prev.movimientos].sort((a, b) =>
-            b.fecha.localeCompare(a.fecha)
-          ),
-        }));
-      }
-      return generated.length;
+      return count;
     },
-    [commitDb, db.cuentas, db.presupuestos, selectedMonth]
+    [commitDb, selectedMonth]
   );
 
   // ---------------------------------------------------------------------------
@@ -429,7 +594,7 @@ export const FinanceProvider = ({ children }) => {
         tasa_interes: Number(credit.tasa_interes ?? credit.interestRate) || 0,
         tipo_interes: credit.tipo_interes || credit.interestType || 'monthly',
         fecha_inicio: normalizeISODate(credit.fecha_inicio || credit.startDate),
-        cuenta_id: credit.cuenta_id || db.cuentas[0]?.id,
+        cuenta_id: credit.cuenta_id || getMainAccountId(db.cuentas),
       };
       commitDb((prev) => {
         const next = { ...prev, creditos: [...prev.creditos, newCredit] };
@@ -460,10 +625,14 @@ export const FinanceProvider = ({ children }) => {
         targetMonth: selectedMonth,
         ...options,
       });
-      commitDb(() => database);
+      const synced = withBudgetMovementsSynced(database, selectedMonth, false).data;
+      commitDb(() => synced);
+      if (userId && !currentUser?.isDemo) {
+        StorageService.pushToCloud(userId, { force: false }).catch(() => {});
+      }
       return summary;
     },
-    [db, selectedMonth, commitDb]
+    [db, selectedMonth, commitDb, userId, currentUser]
   );
 
   const exportToExcel = useCallback(() => {
@@ -479,6 +648,9 @@ export const FinanceProvider = ({ children }) => {
       const text = await file.text();
       const parsed = StorageService.parseDatabaseJson(text);
       commitDb(() => parsed);
+      if (userId && !currentUser?.isDemo) {
+        StorageService.pushToCloud(userId, { force: false }).catch(() => {});
+      }
       return {
         sheetsDetected: ['finanzas_db.json'],
         cuentas: parsed.cuentas.length,
@@ -487,8 +659,26 @@ export const FinanceProvider = ({ children }) => {
         generatedMovements: 0,
       };
     },
-    [commitDb]
+    [commitDb, userId, currentUser]
   );
+
+  const syncNow = useCallback(async () => {
+    if (!userId || currentUser?.isDemo) return;
+    await StorageService.pushToCloud(userId, { force: false });
+  }, [userId, currentUser]);
+
+  const resolveConflictPull = useCallback(async () => {
+    if (!userId || currentUser?.isDemo) return;
+    const remote = await StorageService.pullFromCloud(userId);
+    if (remote) {
+      setDbState({ ownerId: userId, data: remote });
+    }
+  }, [userId, currentUser]);
+
+  const resolveConflictPush = useCallback(async () => {
+    if (!userId || currentUser?.isDemo) return;
+    await StorageService.pushToCloud(userId, { force: true });
+  }, [userId, currentUser]);
 
   const resetDemoData = useCallback(() => {
     if (!currentUser?.isDemo) return;
@@ -574,6 +764,9 @@ export const FinanceProvider = ({ children }) => {
         importFromJson,
         exportToJson,
         resetDemoData,
+        syncNow,
+        resolveConflictPull,
+        resolveConflictPush,
       }}
     >
       {children}

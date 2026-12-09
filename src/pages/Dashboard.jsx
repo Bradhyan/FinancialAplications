@@ -30,6 +30,7 @@ const Dashboard = () => {
     movimientos,
     cuentas,
     totalPatrimonio,
+    presupuestos,
     creditos,
     monthlySummary,
     budgetSummary,
@@ -93,6 +94,17 @@ const Dashboard = () => {
   const accountMap = useMemo(
     () => new Map(cuentas.map((c) => [c.id, c.nombre])),
     [cuentas]
+  );
+
+  const budgetCredits = useMemo(
+    () =>
+      presupuestos.filter(
+        (p) =>
+          p.tipo === 'gasto' &&
+          (p.grupo === 'Créditos/ Deudas' || p.clasificacion === 'DEUDA') &&
+          Number(p.limite_mensual) > 0
+      ),
+    [presupuestos]
   );
 
   return (
@@ -422,11 +434,60 @@ const Dashboard = () => {
           </ul>
         </div>
 
-        {/* Créditos activos */}
+        {/* Créditos activos (Presupuesto Deudas + Amortización) */}
         <div className="expense-chart-container glass-panel">
-          <h3 style={{ marginBottom: '16px' }}>Créditos Activos</h3>
-          {creditos.length > 0 ? (
-            <div style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '16px' }}>
+            <h3 style={{ margin: 0 }}>Créditos Activos</h3>
+            <button
+              type="button"
+              className="text-button"
+              style={{ margin: 0, fontSize: '0.82rem' }}
+              onClick={() => setIsCreditFormOpen(true)}
+            >
+              + Amortización
+            </button>
+          </div>
+          {budgetCredits.length > 0 || creditos.length > 0 ? (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
+              {budgetCredits.map((bc) => (
+                <div
+                  key={bc.id}
+                  style={{
+                    padding: '12px 14px',
+                    borderRadius: '10px',
+                    background: 'rgba(239, 68, 68, 0.06)',
+                    border: '1px solid rgba(239, 68, 68, 0.22)',
+                    display: 'flex',
+                    justifyContent: 'space-between',
+                    alignItems: 'center',
+                    gap: '12px',
+                  }}
+                >
+                  <div>
+                    <strong style={{ display: 'block', fontSize: '0.94rem' }}>{bc.categoria}</strong>
+                    <span style={{ fontSize: '0.76rem', color: 'var(--text-muted)' }}>
+                      {bc.periodicidad} · Anual: {fmt(Number(bc.limite_mensual) * 12)}
+                    </span>
+                  </div>
+                  <div style={{ textAlign: 'right' }}>
+                    <strong style={{ color: '#fca5a5', fontSize: '0.98rem', display: 'block' }}>
+                      {fmt(bc.limite_mensual)} / mes
+                    </strong>
+                    <span
+                      style={{
+                        fontSize: '0.7rem',
+                        color: '#fca5a5',
+                        background: 'rgba(239, 68, 68, 0.14)',
+                        padding: '1px 6px',
+                        borderRadius: '999px',
+                      }}
+                    >
+                      Presupuesto
+                    </span>
+                  </div>
+                </div>
+              ))}
+
               {creditos.map((credit) => {
                 const progress = getCreditProgress(credit, movimientos);
                 const pieData = [
@@ -494,7 +555,7 @@ const Dashboard = () => {
             </div>
           ) : (
             <div className="empty-state">
-              <p>No hay créditos con amortización registrados.</p>
+              <p>No hay créditos activos registrados.</p>
               <button className="text-button" onClick={() => setIsCreditFormOpen(true)}>
                 + Registrar crédito
               </button>

@@ -57,6 +57,57 @@
   text-align: center;
 }
 
+.success-message {
+  background: rgba(16, 185, 129, 0.12);
+  border: 1px solid rgba(16, 185, 129, 0.35);
+  color: #a7f3d0;
+  padding: 12px;
+  border-radius: var(--radius-sm);
+  font-size: 0.86rem;
+  text-align: center;
+  line-height: 1.45;
+}
+
+.label-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.forgot-link-btn {
+  font-size: 0.8rem;
+  color: #a5b4fc;
+  font-weight: 500;
+  padding: 0;
+}
+
+.forgot-link-btn:hover {
+  text-decoration: underline;
+  color: #c7d2fe;
+}
+
+.code-input {
+  text-align: center;
+  font-size: 1.35rem !important;
+  font-weight: 700;
+  letter-spacing: 0.45em;
+  font-variant-numeric: tabular-nums;
+}
+
+.back-login-btn {
+  margin-top: 0;
+  font-size: 0.86rem;
+  text-align: center;
+}
+
+.reset-secondary-actions {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+}
+
 .login-form {
   display: flex;
   flex-direction: column;
