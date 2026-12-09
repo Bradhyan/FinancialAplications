@@ -261,6 +261,13 @@
   color: var(--danger);
 }
 
+.vigencia-badge {
+  display: block;
+  font-size: 0.7rem;
+  color: var(--text-muted);
+  margin-top: 2px;
+}
+
 .section-divider-row td {
   background: rgba(99, 102, 241, 0.1);
   color: #a5b4fc;

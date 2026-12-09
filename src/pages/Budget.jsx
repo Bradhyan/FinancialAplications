@@ -1,6 +1,13 @@
 import React, { useMemo, useState } from 'react';
 import { useFinance } from '../context/FinanceContext';
-import { GRUPOS_GASTO, PERIODICIDADES, toAnnualAmount } from '../schema/financeSchema';
+import {
+  GRUPOS_GASTO,
+  PERIODICIDADES,
+  formatMonthLabel,
+  getEffectiveBudgetEntry,
+  toAnnualAmount,
+} from '../schema/financeSchema';
+import { getProjectedItemAmount } from '../utils/financeCalculations';
 import { formatCurrency } from '../utils/currency';
 import ExcelImportModal from '../components/ExcelImportModal';
 import './Budget.css';
@@ -109,6 +116,7 @@ const Budget = () => {
   const {
     presupuestos,
     budgetSummary,
+    sixMonthWindow,
     sixMonthCashFlow,
     addBudgetItem,
     updateBudgetItem,
@@ -117,6 +125,7 @@ const Budget = () => {
     seedMovementsFromBudget,
     exportToExcel,
     selectedMonth,
+    setSelectedMonth,
     moneda,
   } = useFinance();
 
@@ -153,8 +162,8 @@ const Budget = () => {
     const count = seedMovementsFromBudget(selectedMonth);
     setFeedback(
       count > 0
-        ? `Se sincronizaron ${count} rubros del presupuesto con Cuenta Principal y el Dashboard de ${selectedMonth}.`
-        : 'No hay rubros con monto mayor a 0 en el presupuesto para sincronizar.'
+        ? `Se sincronizaron ${count} rubros vigentes en ${formatMonthLabel(selectedMonth)} con Cuenta Principal y el Dashboard.`
+        : `No hay rubros vigentes con monto mayor a 0 para ${formatMonthLabel(selectedMonth)}.`
     );
     setTimeout(() => setFeedback(''), 4500);
   };
@@ -163,11 +172,26 @@ const Budget = () => {
     <div className="budget-page animate-fade-in">
       <div className="page-header" style={{ alignItems: 'flex-start' }}>
         <div className="page-title">
-          <h1>Presupuesto y Flujo de Caja</h1>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '14px', marginBottom: '8px', flexWrap: 'wrap' }}>
+            <h1 style={{ margin: 0 }}>Presupuesto y Flujo de Caja</h1>
+            <input
+              type="month"
+              value={selectedMonth}
+              onChange={(e) => setSelectedMonth(e.target.value)}
+              style={{
+                padding: '6px 12px',
+                borderRadius: '8px',
+                border: '1px solid var(--border-glass)',
+                background: 'var(--bg-glass-hover)',
+                color: 'var(--text-main)',
+                outline: 'none',
+              }}
+            />
+          </div>
           <p>
-            Cada valor que registres aquí se sincroniza automáticamente con tu{' '}
-            <strong>Dashboard</strong>, <strong>Cuenta Principal</strong> y{' '}
-            <strong>Movimientos de {selectedMonth}</strong>.
+            Los cambios que registres rigen desde <strong>{formatMonthLabel(selectedMonth)}</strong> en
+            adelante, sin alterar meses anteriores, y se sincronizan con tu{' '}
+            <strong>Dashboard</strong> y <strong>Cuenta Principal</strong>.
           </p>
         </div>
 
@@ -192,19 +216,19 @@ const Budget = () => {
             type="button"
             className="primary-button"
             onClick={handleApplyToMonth}
-            title="Re-sincroniza todos los rubros del presupuesto en el mes seleccionado"
+            title="Sincroniza los rubros vigentes del presupuesto en el mes seleccionado"
           >
-            Sincronizar {selectedMonth}
+            Sincronizar {formatMonthLabel(selectedMonth)}
           </button>
         </div>
       </div>
 
       {feedback && <div className="budget-feedback glass-panel">{feedback}</div>}
 
-      {/* Tarjetas Resumen */}
+      {/* Tarjetas Resumen vigentes para selectedMonth */}
       <div className="budget-summary-grid">
         <div className="glass-panel budget-kpi-card">
-          <h4>Flujo de Caja Actual</h4>
+          <h4>Flujo de Caja ({formatMonthLabel(selectedMonth)})</h4>
           <div className="budget-kpi-row">
             <span>Ingresos</span>
             <strong className="text-success">
@@ -274,7 +298,7 @@ const Budget = () => {
           className={`filter-btn ${activeTab === 'flujo6' ? 'active' : ''}`}
           onClick={() => setActiveTab('flujo6')}
         >
-          Flujo de Caja (6 meses)
+          Flujo de Caja ({sixMonthWindow[0]?.label} – {sixMonthWindow[5]?.label})
         </button>
       </div>
 
@@ -300,43 +324,51 @@ const Budget = () => {
                     </tr>
                   </thead>
                   <tbody>
-                    {ingresos.map((item) => (
-                      <tr key={item.id}>
-                        <td>{item.categoria}</td>
-                        <td>
-                          <select
-                            className="inline-select"
-                            value={item.periodicidad}
-                            onChange={(e) => updateBudgetItem(item.id, { periodicidad: e.target.value })}
-                          >
-                            {PERIODICIDADES.map((p) => (
-                              <option key={p} value={p}>
-                                {p}
-                              </option>
-                            ))}
-                          </select>
-                        </td>
-                        <td>
-                          <input
-                            type="number"
-                            min="0"
-                            step="any"
-                            className="inline-number"
-                            value={item.monto_periodico}
-                            onChange={(e) =>
-                              updateBudgetItem(item.id, { monto_periodico: parseFloat(e.target.value) || 0 })
-                            }
-                          />
-                        </td>
-                        <td className="num-col">{fmt(item.limite_mensual)}</td>
-                        <td className="num-col">{fmt(toAnnualAmount(item.monto_periodico, item.periodicidad))}</td>
-                        <td>
-                          <button className="mini-del-btn" onClick={() => deleteBudgetItem(item.id)} title="Eliminar">
-                            ×
-                          </button>
-                        </td>
-                      </tr>
-                    ))}
+                    {ingresos.map((item) => {
+                      const eff = getEffectiveBudgetEntry(item, selectedMonth);
+                      return (
+                        <tr key={item.id}>
+                          <td>
+                            <span>{item.categoria}</span>
+                            {item.fecha_inicio && (
+                              <span className="vigencia-badge">Desde {formatMonthLabel(item.fecha_inicio)}</span>
+                            )}
+                          </td>
+                          <td>
+                            <select
+                              className="inline-select"
+                              value={eff.periodicidad}
+                              onChange={(e) => updateBudgetItem(item.id, { periodicidad: e.target.value })}
+                            >
+                              {PERIODICIDADES.map((p) => (
+                                <option key={p} value={p}>
+                                  {p}
+                                </option>
+                              ))}
+                            </select>
+                          </td>
+                          <td>
+                            <input
+                              type="number"
+                              min="0"
+                              step="any"
+                              className="inline-number"
+                              value={eff.monto_periodico}
+                              onChange={(e) =>
+                                updateBudgetItem(item.id, { monto_periodico: parseFloat(e.target.value) || 0 })
+                              }
+                            />
+                          </td>
+                          <td className="num-col">{fmt(eff.limite_mensual)}</td>
+                          <td className="num-col">{fmt(toAnnualAmount(eff.monto_periodico, eff.periodicidad))}</td>
+                          <td>
+                            <button className="mini-del-btn" onClick={() => deleteBudgetItem(item.id)} title="Eliminar">
+                              ×
+                            </button>
+                          </td>
+                        </tr>
+                      );
+                    })}
                   </tbody>
                 </table>
               </div>
@@ -366,43 +398,51 @@ const Budget = () => {
                     </tr>
                   </thead>
                   <tbody>
-                    {ahorros.map((item) => (
-                      <tr key={item.id}>
-                        <td>{item.categoria}</td>
-                        <td>
-                          <select
-                            className="inline-select"
-                            value={item.periodicidad}
-                            onChange={(e) => updateBudgetItem(item.id, { periodicidad: e.target.value })}
-                          >
-                            {PERIODICIDADES.map((p) => (
-                              <option key={p} value={p}>
-                                {p}
-                              </option>
-                            ))}
-                          </select>
-                        </td>
-                        <td>
-                          <input
-                            type="number"
-                            min="0"
-                            step="any"
-                            className="inline-number"
-                            value={item.monto_periodico}
-                            onChange={(e) =>
-                              updateBudgetItem(item.id, { monto_periodico: parseFloat(e.target.value) || 0 })
-                            }
-                          />
-                        </td>
-                        <td className="num-col">{fmt(item.limite_mensual)}</td>
-                        <td className="num-col">{fmt(toAnnualAmount(item.monto_periodico, item.periodicidad))}</td>
-                        <td>
-                          <button className="mini-del-btn" onClick={() => deleteBudgetItem(item.id)} title="Eliminar">
-                            ×
-                          </button>
-                        </td>
-                      </tr>
-                    ))}
+                    {ahorros.map((item) => {
+                      const eff = getEffectiveBudgetEntry(item, selectedMonth);
+                      return (
+                        <tr key={item.id}>
+                          <td>
+                            <span>{item.categoria}</span>
+                            {item.fecha_inicio && (
+                              <span className="vigencia-badge">Desde {formatMonthLabel(item.fecha_inicio)}</span>
+                            )}
+                          </td>
+                          <td>
+                            <select
+                              className="inline-select"
+                              value={eff.periodicidad}
+                              onChange={(e) => updateBudgetItem(item.id, { periodicidad: e.target.value })}
+                            >
+                              {PERIODICIDADES.map((p) => (
+                                <option key={p} value={p}>
+                                  {p}
+                                </option>
+                              ))}
+                            </select>
+                          </td>
+                          <td>
+                            <input
+                              type="number"
+                              min="0"
+                              step="any"
+                              className="inline-number"
+                              value={eff.monto_periodico}
+                              onChange={(e) =>
+                                updateBudgetItem(item.id, { monto_periodico: parseFloat(e.target.value) || 0 })
+                              }
+                            />
+                          </td>
+                          <td className="num-col">{fmt(eff.limite_mensual)}</td>
+                          <td className="num-col">{fmt(toAnnualAmount(eff.monto_periodico, eff.periodicidad))}</td>
+                          <td>
+                            <button className="mini-del-btn" onClick={() => deleteBudgetItem(item.id)} title="Eliminar">
+                              ×
+                            </button>
+                          </td>
+                        </tr>
+                      );
+                    })}
                   </tbody>
                 </table>
               </div>
@@ -418,7 +458,10 @@ const Budget = () => {
           {/* Grupos de Gastos */}
           <div className="budget-groups-grid">
             {Object.entries(gastosByGroup).map(([groupName, items]) => {
-              const totalMensual = items.reduce((sum, i) => sum + (Number(i.limite_mensual) || 0), 0);
+              const totalMensual = items.reduce(
+                (sum, i) => sum + (Number(getEffectiveBudgetEntry(i, selectedMonth).limite_mensual) || 0),
+                0
+              );
               const isDebtGroup = groupName === 'Créditos/ Deudas';
               return (
                 <div key={groupName} className="glass-panel budget-section-card">
@@ -439,66 +482,74 @@ const Budget = () => {
                         </tr>
                       </thead>
                       <tbody>
-                        {items.map((item) => (
-                          <tr key={item.id}>
-                            <td>{item.categoria}</td>
-                            <td>
-                              {isDebtGroup ? (
-                                <span className="pill-deuda">DEUDA</span>
-                              ) : (
+                        {items.map((item) => {
+                          const eff = getEffectiveBudgetEntry(item, selectedMonth);
+                          return (
+                            <tr key={item.id}>
+                              <td>
+                                <span>{item.categoria}</span>
+                                {item.fecha_inicio && (
+                                  <span className="vigencia-badge">Desde {formatMonthLabel(item.fecha_inicio)}</span>
+                                )}
+                              </td>
+                              <td>
+                                {isDebtGroup ? (
+                                  <span className="pill-deuda">DEUDA</span>
+                                ) : (
+                                  <select
+                                    className="inline-select compact"
+                                    value={item.clasificacion || 'NE'}
+                                    onChange={(e) =>
+                                      updateBudgetItem(item.id, { clasificacion: e.target.value })
+                                    }
+                                  >
+                                    <option value="E">E</option>
+                                    <option value="NE">NE</option>
+                                  </select>
+                                )}
+                              </td>
+                              <td>
                                 <select
-                                  className="inline-select compact"
-                                  value={item.clasificacion || 'NE'}
+                                  className="inline-select"
+                                  value={eff.periodicidad}
                                   onChange={(e) =>
-                                    updateBudgetItem(item.id, { clasificacion: e.target.value })
+                                    updateBudgetItem(item.id, { periodicidad: e.target.value })
                                   }
                                 >
-                                  <option value="E">E</option>
-                                  <option value="NE">NE</option>
+                                  {PERIODICIDADES.map((p) => (
+                                    <option key={p} value={p}>
+                                      {p}
+                                    </option>
+                                  ))}
                                 </select>
-                              )}
-                            </td>
-                            <td>
-                              <select
-                                className="inline-select"
-                                value={item.periodicidad}
-                                onChange={(e) =>
-                                  updateBudgetItem(item.id, { periodicidad: e.target.value })
-                                }
-                              >
-                                {PERIODICIDADES.map((p) => (
-                                  <option key={p} value={p}>
-                                    {p}
-                                  </option>
-                                ))}
-                              </select>
-                            </td>
-                            <td>
-                              <input
-                                type="number"
-                                min="0"
-                                step="any"
-                                className="inline-number"
-                                value={item.monto_periodico}
-                                onChange={(e) =>
-                                  updateBudgetItem(item.id, {
-                                    monto_periodico: parseFloat(e.target.value) || 0,
-                                  })
-                                }
-                              />
-                            </td>
-                            <td className="num-col">{fmt(item.limite_mensual)}</td>
-                            <td>
-                              <button
-                                className="mini-del-btn"
-                                onClick={() => deleteBudgetItem(item.id)}
-                                title="Eliminar rubro"
-                              >
-                                ×
-                              </button>
-                            </td>
-                          </tr>
-                        ))}
+                              </td>
+                              <td>
+                                <input
+                                  type="number"
+                                  min="0"
+                                  step="any"
+                                  className="inline-number"
+                                  value={eff.monto_periodico}
+                                  onChange={(e) =>
+                                    updateBudgetItem(item.id, {
+                                      monto_periodico: parseFloat(e.target.value) || 0,
+                                    })
+                                  }
+                                />
+                              </td>
+                              <td className="num-col">{fmt(eff.limite_mensual)}</td>
+                              <td>
+                                <button
+                                  className="mini-del-btn"
+                                  onClick={() => deleteBudgetItem(item.id)}
+                                  title="Eliminar rubro"
+                                >
+                                  ×
+                                </button>
+                              </td>
+                            </tr>
+                          );
+                        })}
                       </tbody>
                     </table>
                   </div>
@@ -519,12 +570,14 @@ const Budget = () => {
           </div>
         </>
       ) : (
-        /* TAB 2: Flujo de Caja (6 meses) */
+        /* TAB 2: Flujo de Caja (6 meses con nombres reales de mes) */
         <div className="glass-panel budget-section-card">
           <div className="budget-section-header">
-            <h3>Proyección Editable de Flujo de Caja (Mes 1 a Mes 6)</h3>
+            <h3>
+              Proyección Editable de Flujo de Caja ({sixMonthWindow[0]?.label} – {sixMonthWindow[5]?.label})
+            </h3>
             <span style={{ color: 'var(--text-muted)', fontSize: '0.85rem' }}>
-              Ajusta meses puntuales (ej. impuestos, viajes o primas) directamente en cada celda.
+              Cada rubro aplica solo desde su mes de inicio; ajusta meses puntuales directamente en cada celda.
             </span>
           </div>
 
@@ -534,43 +587,45 @@ const Budget = () => {
                 <tr>
                   <th>Concepto</th>
                   <th>Grupo</th>
-                  <th>Base Mensual</th>
-                  <th>Mes 1</th>
-                  <th>Mes 2</th>
-                  <th>Mes 3</th>
-                  <th>Mes 4</th>
-                  <th>Mes 5</th>
-                  <th>Mes 6</th>
+                  <th>Base ({formatMonthLabel(selectedMonth)})</th>
+                  {sixMonthWindow.map((w) => (
+                    <th key={w.monthKey}>{w.label}</th>
+                  ))}
                 </tr>
               </thead>
               <tbody>
                 <tr className="section-divider-row">
                   <td colSpan="9">INGRESOS</td>
                 </tr>
-                {ingresos.map((item) => (
-                  <tr key={item.id}>
-                    <td>{item.categoria}</td>
-                    <td style={{ color: 'var(--text-muted)' }}>Ingresos</td>
-                    <td className="num-col">{fmt(item.limite_mensual)}</td>
-                    {[0, 1, 2, 3, 4, 5].map((idx) => (
-                      <td key={idx}>
-                        <input
-                          type="number"
-                          min="0"
-                          step="any"
-                          className="inline-number compact"
-                          value={item.flujo_6_meses?.[idx] ?? item.limite_mensual}
-                          onChange={(e) => updateBudgetSixMonthCell(item.id, idx, e.target.value)}
-                        />
-                      </td>
-                    ))}
-                  </tr>
-                ))}
+                {ingresos.map((item) => {
+                  const baseVal = getEffectiveBudgetEntry(item, selectedMonth).limite_mensual;
+                  return (
+                    <tr key={item.id}>
+                      <td>{item.categoria}</td>
+                      <td style={{ color: 'var(--text-muted)' }}>Ingresos</td>
+                      <td className="num-col">{fmt(baseVal)}</td>
+                      {sixMonthWindow.map((w) => (
+                        <td key={w.monthKey}>
+                          <input
+                            type="number"
+                            min="0"
+                            step="any"
+                            className="inline-number compact"
+                            value={getProjectedItemAmount(item, w.monthKey, w.index, selectedMonth)}
+                            onChange={(e) =>
+                              updateBudgetSixMonthCell(item.id, w.monthKey, e.target.value)
+                            }
+                          />
+                        </td>
+                      ))}
+                    </tr>
+                  );
+                })}
                 <tr className="subtotal-row income">
                   <td colSpan="2">Total Ingresos</td>
                   <td className="num-col">{fmt(budgetSummary.ingresosMensual)}</td>
                   {sixMonthCashFlow.map((m) => (
-                    <td key={m.mesIndex} className="num-col">{fmt(m.ingresos)}</td>
+                    <td key={m.monthKey} className="num-col">{fmt(m.ingresos)}</td>
                   ))}
                 </tr>
 
@@ -578,32 +633,37 @@ const Budget = () => {
                   <td colSpan="9">GASTOS</td>
                 </tr>
                 {Object.entries(gastosByGroup).map(([groupName, items]) =>
-                  items.map((item) => (
-                    <tr key={item.id}>
-                      <td>{item.categoria}</td>
-                      <td style={{ color: 'var(--text-muted)' }}>{groupName}</td>
-                      <td className="num-col">{fmt(item.limite_mensual)}</td>
-                      {[0, 1, 2, 3, 4, 5].map((idx) => (
-                        <td key={idx}>
-                          <input
-                            type="number"
-                            min="0"
-                            step="any"
-                            className="inline-number compact"
-                            value={item.flujo_6_meses?.[idx] ?? item.limite_mensual}
-                            onChange={(e) => updateBudgetSixMonthCell(item.id, idx, e.target.value)}
-                          />
-                        </td>
-                      ))}
-                    </tr>
-                  ))
+                  items.map((item) => {
+                    const baseVal = getEffectiveBudgetEntry(item, selectedMonth).limite_mensual;
+                    return (
+                      <tr key={item.id}>
+                        <td>{item.categoria}</td>
+                        <td style={{ color: 'var(--text-muted)' }}>{groupName}</td>
+                        <td className="num-col">{fmt(baseVal)}</td>
+                        {sixMonthWindow.map((w) => (
+                          <td key={w.monthKey}>
+                            <input
+                              type="number"
+                              min="0"
+                              step="any"
+                              className="inline-number compact"
+                              value={getProjectedItemAmount(item, w.monthKey, w.index, selectedMonth)}
+                              onChange={(e) =>
+                                updateBudgetSixMonthCell(item.id, w.monthKey, e.target.value)
+                              }
+                            />
+                          </td>
+                        ))}
+                      </tr>
+                    );
+                  })
                 )}
 
                 <tr className="subtotal-row expense">
                   <td colSpan="2">Total Gastos</td>
                   <td className="num-col">{fmt(budgetSummary.gastosMensual)}</td>
                   {sixMonthCashFlow.map((m) => (
-                    <td key={m.mesIndex} className="num-col">{fmt(m.gastos)}</td>
+                    <td key={m.monthKey} className="num-col">{fmt(m.gastos)}</td>
                   ))}
                 </tr>
 
@@ -612,7 +672,7 @@ const Budget = () => {
                   <td className="num-col">{fmt(budgetSummary.flujoCajaLibreMensual)}</td>
                   {sixMonthCashFlow.map((m) => (
                     <td
-                      key={m.mesIndex}
+                      key={m.monthKey}
                       className="num-col"
                       style={{ color: m.flujoCaja >= 0 ? 'var(--success)' : 'var(--danger)' }}
                     >

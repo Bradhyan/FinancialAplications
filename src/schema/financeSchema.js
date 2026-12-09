@@ -141,6 +141,135 @@ export const normalizeISODate = (dateInput) => {
   return new Date().toISOString().split('T')[0];
 };
 
+export const getCurrentMonthKey = () => new Date().toISOString().substring(0, 7);
+
+const MONTH_SHORT_ES = [
+  'Ene', 'Feb', 'Mar', 'Abr', 'May', 'Jun',
+  'Jul', 'Ago', 'Sep', 'Oct', 'Nov', 'Dic',
+];
+
+/**
+ * Suma `offset` meses a una clave 'YYYY-MM' y retorna la nueva clave 'YYYY-MM'.
+ */
+export const addMonthsToKey = (monthKey, offset = 0) => {
+  const safe = /^\d{4}-\d{2}$/.test(String(monthKey || ''))
+    ? String(monthKey)
+    : getCurrentMonthKey();
+  const [yearStr, monthStr] = safe.split('-');
+  const d = new Date(parseInt(yearStr, 10), parseInt(monthStr, 10) - 1 + offset, 1);
+  const yyyy = d.getFullYear();
+  const mm = String(d.getMonth() + 1).padStart(2, '0');
+  return `${yyyy}-${mm}`;
+};
+
+/**
+ * Formatea '2026-12' -> 'Dic 2026'.
+ */
+export const formatMonthLabel = (monthKey) => {
+  if (!/^\d{4}-\d{2}$/.test(String(monthKey || ''))) return String(monthKey || '');
+  const [yearStr, monthStr] = String(monthKey).split('-');
+  const idx = parseInt(monthStr, 10) - 1;
+  const short = MONTH_SHORT_ES[idx] || monthStr;
+  return `${short} ${yearStr}`;
+};
+
+/**
+ * Genera 6 meses consecutivos a partir de `startMonth` ('YYYY-MM') con su clave y etiqueta real.
+ */
+export const getSixMonthWindow = (startMonth) => {
+  const base = /^\d{4}-\d{2}$/.test(String(startMonth || ''))
+    ? String(startMonth)
+    : getCurrentMonthKey();
+  return Array.from({ length: 6 }, (_, idx) => {
+    const monthKey = addMonthsToKey(base, idx);
+    return {
+      index: idx,
+      monthKey,
+      label: formatMonthLabel(monthKey),
+    };
+  });
+};
+
+/**
+ * Retorna el estado vigente de un rubro de presupuesto en un mes específico ('YYYY-MM'):
+ * - Si el mes es anterior a `fecha_inicio`, retorna monto 0 (no afecta meses anteriores).
+ * - Si el ítem se modificó en meses posteriores, aplica el último registro del historial con `desde <= monthKey`.
+ */
+export const getEffectiveBudgetEntry = (item, monthKey) => {
+  const target = /^\d{4}-\d{2}$/.test(String(monthKey || ''))
+    ? String(monthKey)
+    : getCurrentMonthKey();
+
+  const defaultPeriod = normalizePeriodicidad(item?.periodicidad);
+  const hasOverride =
+    item?.overrides_mensuales &&
+    Object.prototype.hasOwnProperty.call(item.overrides_mensuales, target);
+
+  if (hasOverride) {
+    const val = Math.max(0, Number(item.overrides_mensuales[target]) || 0);
+    return {
+      active: val > 0,
+      periodicidad: defaultPeriod,
+      monto_periodico: val,
+      limite_mensual: val,
+      isOverride: true,
+    };
+  }
+
+  const startMonth = item?.fecha_inicio || null;
+  if (!startMonth || target < startMonth) {
+    return {
+      active: false,
+      periodicidad: defaultPeriod,
+      monto_periodico: 0,
+      limite_mensual: 0,
+      isOverride: false,
+    };
+  }
+
+  const historial = Array.isArray(item?.historial) ? item.historial : [];
+  if (historial.length > 0) {
+    let matched = null;
+    for (let i = 0; i < historial.length; i++) {
+      if (historial[i].desde <= target) {
+        matched = historial[i];
+      }
+    }
+    if (matched) {
+      const per = normalizePeriodicidad(matched.periodicidad || defaultPeriod);
+      const mp = Math.max(0, Number(matched.monto_periodico) || 0);
+      const lm =
+        matched.limite_mensual !== undefined
+          ? Math.max(0, Number(matched.limite_mensual) || 0)
+          : toMonthlyAmount(mp, per);
+      return {
+        active: lm > 0,
+        periodicidad: per,
+        monto_periodico: mp,
+        limite_mensual: lm,
+        isOverride: false,
+      };
+    }
+    return {
+      active: false,
+      periodicidad: defaultPeriod,
+      monto_periodico: 0,
+      limite_mensual: 0,
+      isOverride: false,
+    };
+  }
+
+  const lm = Math.max(0, Number(item?.limite_mensual) || 0);
+  const mp = Math.max(0, Number(item?.monto_periodico) || 0);
+  return {
+    active: lm > 0,
+    periodicidad: defaultPeriod,
+    monto_periodico: mp,
+    limite_mensual: lm,
+    isOverride: false,
+  };
+};
+
 export const createDefaultPresupuestos = () => {
   const ingresos = DEFAULT_CATEGORIAS_INGRESOS.map((nombre) => ({
     id: `pres-ing-${nombre.toLowerCase().replace(/[^a-z0-9]+/g, '-')}`,
@@ -152,6 +281,9 @@ export const createDefaultPresupuestos = () => {
     monto_periodico: 0,
     limite_mensual: 0,
     periodo: 'mensual',
+    fecha_inicio: null,
+    historial: [],
+    overrides_mensuales: {},
     flujo_6_meses: [0, 0, 0, 0, 0, 0],
   }));
 
@@ -165,6 +297,9 @@ export const createDefaultPresupuestos = () => {
     monto_periodico: 0,
     limite_mensual: 0,
     periodo: 'mensual',
+    fecha_inicio: null,
+    historial: [],
+    overrides_mensuales: {},
     flujo_6_meses: [0, 0, 0, 0, 0, 0],
   }));
 
@@ -179,6 +314,9 @@ export const createDefaultPresupuestos = () => {
       monto_periodico: 0,
       limite_mensual: 0,
       periodo: 'mensual',
+      fecha_inicio: null,
+      historial: [],
+      overrides_mensuales: {},
       flujo_6_meses: [0, 0, 0, 0, 0, 0],
     },
   ];
@@ -296,6 +434,8 @@ export const normalizeDatabase = (raw) => {
       })
     : [];
 
+  const currentMonthKey = getCurrentMonthKey();
+
   const presupuestos = Array.isArray(raw.presupuestos)
     ? raw.presupuestos.map((p) => {
         const periodicidad = normalizePeriodicidad(p.periodicidad);
@@ -312,6 +452,57 @@ export const normalizeDatabase = (raw) => {
             ? p.flujo_6_meses.map((v) => Number(v) || 0)
             : Array(6).fill(limiteMensual);
 
+        const rawHistorial = Array.isArray(p.historial)
+          ? p.historial
+              .filter((h) => h && /^\d{4}-\d{2}$/.test(String(h.desde || '')))
+              .map((h) => {
+                const hPer = normalizePeriodicidad(h.periodicidad || periodicidad);
+                const hMp = Math.max(0, Number(h.monto_periodico) || 0);
+                const hLm =
+                  h.limite_mensual !== undefined
+                    ? Math.max(0, Number(h.limite_mensual) || 0)
+                    : toMonthlyAmount(hMp, hPer);
+                return {
+                  desde: String(h.desde),
+                  periodicidad: hPer,
+                  monto_periodico: hMp,
+                  limite_mensual: hLm,
+                };
+              })
+              .sort((a, b) => a.desde.localeCompare(b.desde))
+          : [];
+
+        const validFechaInicio = /^\d{4}-\d{2}$/.test(String(p.fecha_inicio || ''))
+          ? String(p.fecha_inicio)
+          : rawHistorial.length > 0
+            ? rawHistorial[0].desde
+            : limiteMensual > 0
+              ? currentMonthKey
+              : null;
+
+        const historial =
+          rawHistorial.length > 0
+            ? rawHistorial
+            : validFechaInicio && limiteMensual > 0
+              ? [
+                  {
+                    desde: validFechaInicio,
+                    periodicidad,
+                    monto_periodico: montoPeriodico,
+                    limite_mensual: limiteMensual,
+                  },
+                ]
+              : [];
+
+        const overridesMensuales =
+          p.overrides_mensuales && typeof p.overrides_mensuales === 'object'
+            ? Object.fromEntries(
+                Object.entries(p.overrides_mensuales)
+                  .filter(([k]) => /^\d{4}-\d{2}$/.test(k))
+                  .map(([k, v]) => [k, Math.max(0, Number(v) || 0)])
+              )
+            : {};
+
         return {
           id: p.id || generateId('pres'),
           tipo: ['ingreso', 'gasto', 'ahorro'].includes(p.tipo) ? p.tipo : 'gasto',
@@ -324,6 +515,9 @@ export const normalizeDatabase = (raw) => {
           monto_periodico: montoPeriodico,
           limite_mensual: limiteMensual,
           periodo: p.periodo || 'mensual',
+          fecha_inicio: validFechaInicio,
+          historial,
+          overrides_mensuales: overridesMensuales,
           flujo_6_meses: flujo,
         };
       })

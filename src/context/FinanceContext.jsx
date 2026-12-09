@@ -5,6 +5,9 @@ import StorageService, { DEMO_USER_ID } from '../services/StorageService';
 import {
   createDefaultDatabase,
   generateId,
+  getCurrentMonthKey,
+  getEffectiveBudgetEntry,
+  getSixMonthWindow,
   normalizeISODate,
   normalizePeriodicidad,
   toMonthlyAmount,
@@ -28,27 +31,31 @@ const getMainAccountId = (cuentas = []) => {
   return principal?.id || cuentas[0]?.id || 'cta-principal';
 };
 
-const buildMovementFromBudget = (budgetItem, targetMonth, cuentaId, existingId = null) => ({
-  id: existingId || generateId('mov'),
-  fecha: `${targetMonth}-01`,
-  tipo: budgetItem.tipo,
-  categoria: budgetItem.tipo === 'ingreso' ? budgetItem.categoria : budgetItem.grupo,
-  subcategoria: budgetItem.tipo === 'gasto' ? budgetItem.categoria : null,
-  clasificacion: budgetItem.tipo === 'gasto' ? budgetItem.clasificacion : null,
-  cuenta_id: cuentaId,
-  cuenta_destino_id: null,
-  monto: Number(budgetItem.limite_mensual) || 0,
-  descripcion:
-    budgetItem.periodicidad && budgetItem.periodicidad !== 'Mensual'
-      ? `${budgetItem.categoria} (${budgetItem.periodicidad})`
-      : budgetItem.categoria,
-  credito_id: null,
-  cuota_numero: null,
-  presupuesto_id: budgetItem.id,
-});
+const buildMovementFromBudget = (budgetItem, targetMonth, cuentaId, existingId = null) => {
+  const effective = getEffectiveBudgetEntry(budgetItem, targetMonth);
+  return {
+    id: existingId || generateId('mov'),
+    fecha: `${targetMonth}-01`,
+    tipo: budgetItem.tipo,
+    categoria: budgetItem.tipo === 'ingreso' ? budgetItem.categoria : budgetItem.grupo,
+    subcategoria: budgetItem.tipo === 'gasto' ? budgetItem.categoria : null,
+    clasificacion: budgetItem.tipo === 'gasto' ? budgetItem.clasificacion : null,
+    cuenta_id: cuentaId,
+    cuenta_destino_id: null,
+    monto: Number(effective.limite_mensual) || 0,
+    descripcion:
+      effective.periodicidad && effective.periodicidad !== 'Mensual'
+        ? `${budgetItem.categoria} (${effective.periodicidad})`
+        : budgetItem.categoria,
+    credito_id: null,
+    cuota_numero: null,
+    presupuesto_id: budgetItem.id,
+  };
+};
 
 /**
- * Sincroniza un rubro individual de Presupuesto con su movimiento del mes en Cuenta Principal.
+ * Sincroniza un rubro individual de Presupuesto con su movimiento del mes en Cuenta Principal,
+ * respetando su valor vigente en `targetMonth` sin tocar meses anteriores.
  */
 const upsertBudgetMovementForMonth = (prevDb, budgetItem, targetMonth) => {
   if (!budgetItem || (budgetItem.tipo !== 'ingreso' && budgetItem.tipo !== 'gasto')) {
@@ -56,7 +63,8 @@ const upsertBudgetMovementForMonth = (prevDb, budgetItem, targetMonth) => {
   }
 
   const mainAccountId = getMainAccountId(prevDb.cuentas);
-  const montoMensual = Number(budgetItem.limite_mensual) || 0;
+  const effective = getEffectiveBudgetEntry(budgetItem, targetMonth);
+  const montoMensual = Number(effective.limite_mensual) || 0;
 
   // Quitar de omitidos si el usuario lo editó o agregó explícitamente
   const prevOmitidos = prevDb.metadata?.presupuestos_omitidos || {};
@@ -109,7 +117,8 @@ const withBudgetMovementsSynced = (rawDb, targetMonth, skipAutoSync = false) => 
 
   const missingMovs = [];
   rawDb.presupuestos.forEach((item) => {
-    if ((item.tipo !== 'ingreso' && item.tipo !== 'gasto') || !(Number(item.limite_mensual) > 0)) {
+    const effective = getEffectiveBudgetEntry(item, targetMonth);
+    if ((item.tipo !== 'ingreso' && item.tipo !== 'gasto') || !(Number(effective.limite_mensual) > 0)) {
       return;
     }
     if (omitted.has(item.id)) return;
@@ -123,7 +132,7 @@ const withBudgetMovementsSynced = (rawDb, targetMonth, skipAutoSync = false) => 
         m.tipo === item.tipo &&
         m.categoria === (item.tipo === 'ingreso' ? item.categoria : item.grupo) &&
         (item.tipo === 'ingreso' || m.subcategoria === item.categoria) &&
-        Math.abs(Number(m.monto) - Number(item.limite_mensual)) < 0.02
+        Math.abs(Number(m.monto) - Number(effective.limite_mensual)) < 0.02
     );
     if (sameLegacyExists) return;
 
@@ -190,7 +199,7 @@ const withDueCreditInstallments = (rawDb) => {
   };
 };
 
-const getCurrentCalendarMonth = () => new Date().toISOString().substring(0, 7);
+const getCurrentCalendarMonth = () => getCurrentMonthKey();
 
 const loadUserDbReadOnly = (userId) => {
   if (!userId) return createDefaultDatabase();
@@ -494,6 +503,19 @@ export const FinanceProvider = ({ children }) => {
         monto_periodico: montoPeriodico,
         limite_mensual: limiteMensual,
         periodo: item.periodo || 'mensual',
+        fecha_inicio: montoPeriodico > 0 ? selectedMonth : null,
+        historial:
+          montoPeriodico > 0
+            ? [
+                {
+                  desde: selectedMonth,
+                  periodicidad,
+                  monto_periodico: montoPeriodico,
+                  limite_mensual: limiteMensual,
+                },
+              ]
+            : [],
+        overrides_mensuales: {},
         flujo_6_meses: Array(6).fill(limiteMensual),
       };
 
@@ -544,30 +566,58 @@ export const FinanceProvider = ({ children }) => {
         let updatedItem = null;
         const nextPresupuestos = prev.presupuestos.map((p) => {
           if (p.id !== id) return p;
+
+          const currentEffective = getEffectiveBudgetEntry(p, selectedMonth);
           const periodicidad = patch.periodicidad
             ? normalizePeriodicidad(patch.periodicidad)
-            : p.periodicidad;
+            : currentEffective.periodicidad || p.periodicidad;
           const montoPeriodico =
             patch.monto_periodico !== undefined
               ? Math.max(0, Number(patch.monto_periodico) || 0)
-              : p.monto_periodico;
+              : currentEffective.monto_periodico;
           const nextLimiteMensual = toMonthlyAmount(montoPeriodico, periodicidad);
 
-          const wasUniform =
-            Array.isArray(p.flujo_6_meses) &&
-            p.flujo_6_meses.every((v) => Math.abs(Number(v) - Number(p.limite_mensual)) < 0.02);
+          // Determinar fecha_inicio (primera vez que se ingresa un monto > 0; nunca afecta meses anteriores)
+          let nextFechaInicio = p.fecha_inicio || null;
+          if (montoPeriodico > 0) {
+            if (!nextFechaInicio || selectedMonth < nextFechaInicio) {
+              nextFechaInicio = selectedMonth;
+            }
+          }
 
-          const nextFlujo =
-            patch.flujo_6_meses ||
-            (wasUniform ? Array(6).fill(nextLimiteMensual) : p.flujo_6_meses);
+          // Actualizar historial a partir de `selectedMonth` sin modificar meses anteriores
+          const prevHistorial = Array.isArray(p.historial) ? [...p.historial] : [];
+          let nextHistorial = prevHistorial.filter((h) => h.desde !== selectedMonth);
+          if (nextFechaInicio) {
+            nextHistorial.push({
+              desde: selectedMonth,
+              periodicidad,
+              monto_periodico: montoPeriodico,
+              limite_mensual: nextLimiteMensual,
+            });
+            nextHistorial.sort((a, b) => a.desde.localeCompare(b.desde));
+          }
+
+          // Quitar override puntual del mes editado para que refleje el nuevo valor base
+          const nextOverrides = { ...(p.overrides_mensuales || {}) };
+          delete nextOverrides[selectedMonth];
+
+          // Mantener compatibilidad con flujo_6_meses para exportación Excel
+          const latestEntry = nextHistorial[nextHistorial.length - 1];
+          const latestLimite = latestEntry ? latestEntry.limite_mensual : nextLimiteMensual;
+          const latestMonto = latestEntry ? latestEntry.monto_periodico : montoPeriodico;
+          const latestPeriod = latestEntry ? latestEntry.periodicidad : periodicidad;
 
           updatedItem = {
             ...p,
             ...patch,
-            periodicidad,
-            monto_periodico: montoPeriodico,
-            limite_mensual: nextLimiteMensual,
-            flujo_6_meses: nextFlujo,
+            periodicidad: latestPeriod,
+            monto_periodico: latestMonto,
+            limite_mensual: latestLimite,
+            fecha_inicio: nextFechaInicio,
+            historial: nextHistorial,
+            overrides_mensuales: nextOverrides,
+            flujo_6_meses: Array(6).fill(latestLimite),
           };
           return updatedItem;
         });
@@ -582,22 +632,39 @@ export const FinanceProvider = ({ children }) => {
   );
 
   const updateBudgetSixMonthCell = useCallback(
-    (id, monthIndex, value) => {
+    (id, monthKeyOrIndex, value) => {
       const numeric = Math.max(0, Number(value) || 0);
+      const isMonthKey = /^\d{4}-\d{2}$/.test(String(monthKeyOrIndex));
+      const window = getSixMonthWindow(selectedMonth);
+      const targetMonthKey = isMonthKey
+        ? String(monthKeyOrIndex)
+        : window[monthKeyOrIndex]?.monthKey || selectedMonth;
+      const windowIdx = window.findIndex((w) => w.monthKey === targetMonthKey);
+
       commitDb((prev) => ({
         ...prev,
         presupuestos: prev.presupuestos.map((p) => {
           if (p.id !== id) return p;
+          const nextOverrides = {
+            ...(p.overrides_mensuales || {}),
+            [targetMonthKey]: numeric,
+          };
           const nextFlujo =
             Array.isArray(p.flujo_6_meses) && p.flujo_6_meses.length === 6
               ? [...p.flujo_6_meses]
               : Array(6).fill(Number(p.limite_mensual) || 0);
-          nextFlujo[monthIndex] = numeric;
-          return { ...p, flujo_6_meses: nextFlujo };
+          if (windowIdx !== -1) {
+            nextFlujo[windowIdx] = numeric;
+          }
+          return {
+            ...p,
+            overrides_mensuales: nextOverrides,
+            flujo_6_meses: nextFlujo,
+          };
         }),
       }));
     },
-    [commitDb]
+    [commitDb, selectedMonth]
   );
 
   const deleteBudgetItem = useCallback(
@@ -619,7 +686,8 @@ export const FinanceProvider = ({ children }) => {
       commitDb((prev) => {
         let next = prev;
         prev.presupuestos.forEach((p) => {
-          if ((p.tipo === 'ingreso' || p.tipo === 'gasto') && Number(p.limite_mensual) > 0) {
+          const eff = getEffectiveBudgetEntry(p, targetMonth);
+          if ((p.tipo === 'ingreso' || p.tipo === 'gasto') && Number(eff.limite_mensual) > 0) {
             next = upsertBudgetMovementForMonth(next, p, targetMonth);
             count += 1;
           }
@@ -760,18 +828,23 @@ export const FinanceProvider = ({ children }) => {
   );
 
   const budgetSummary = useMemo(
-    () => computeBudgetSummary(db.presupuestos),
-    [db.presupuestos]
+    () => computeBudgetSummary(db.presupuestos, selectedMonth),
+    [db.presupuestos, selectedMonth]
   );
 
   const budgetVsActual = useMemo(
-    () => computeBudgetVsActual(db.presupuestos, filteredMovimientos),
-    [db.presupuestos, filteredMovimientos]
+    () => computeBudgetVsActual(db.presupuestos, filteredMovimientos, selectedMonth),
+    [db.presupuestos, filteredMovimientos, selectedMonth]
+  );
+
+  const sixMonthWindow = useMemo(
+    () => getSixMonthWindow(selectedMonth),
+    [selectedMonth]
   );
 
   const sixMonthCashFlow = useMemo(
-    () => computeSixMonthCashFlow(db.presupuestos),
-    [db.presupuestos]
+    () => computeSixMonthCashFlow(db.presupuestos, selectedMonth),
+    [db.presupuestos, selectedMonth]
   );
 
   return (
@@ -790,6 +863,7 @@ export const FinanceProvider = ({ children }) => {
         monthlySummary,
         budgetSummary,
         budgetVsActual,
+        sixMonthWindow,
         sixMonthCashFlow,
         selectedMonth,
         setSelectedMonth,

@@ -1,9 +1,15 @@
 /**
  * Motor de cálculos dinámicos en memoria a partir de finanzas_db.json.
- * Ningún saldo o total se guarda duplicado: todo se calcula desde los datos crudos.
+ * Ningún saldo o total se guarda duplicado: todo se calcula desde los datos crudos,
+ * respetando la fecha de inicio (`fecha_inicio`) y el historial de cambios de cada rubro.
  */
 
-import { GRUPOS_GASTO } from '../schema/financeSchema.js';
+import {
+  GRUPOS_GASTO,
+  getCurrentMonthKey,
+  getEffectiveBudgetEntry,
+  getSixMonthWindow,
+} from '../schema/financeSchema.js';
 
 /**
  * Calcula el saldo actual de cada cuenta a partir de su saldo_inicial
@@ -85,9 +91,10 @@ export const computeMonthlySummary = (movimientos = [], selectedMonth) => {
 };
 
 /**
- * Calcula los totales del presupuesto mensual y anual (espejo exacto de la Hoja 1 de Excel).
+ * Calcula los totales del presupuesto vigentes para un mes específico (`targetMonth`).
+ * Los rubros cuya `fecha_inicio` sea posterior a `targetMonth` aportan $0 (no afectan meses previos).
  */
-export const computeBudgetSummary = (presupuestos = []) => {
+export const computeBudgetSummary = (presupuestos = [], targetMonth = getCurrentMonthKey()) => {
   let ingresosMensual = 0;
   let gastosMensual = 0;
   let ahorroMensual = 0;
@@ -101,7 +108,10 @@ export const computeBudgetSummary = (presupuestos = []) => {
   });
 
   presupuestos.forEach((item) => {
-    const mensual = Number(item.limite_mensual) || 0;
+    const effective = getEffectiveBudgetEntry(item, targetMonth);
+    const mensual = Number(effective.limite_mensual) || 0;
+    if (mensual <= 0) return;
+
     if (item.tipo === 'ingreso') {
       ingresosMensual += mensual;
     } else if (item.tipo === 'ahorro') {
@@ -149,9 +159,13 @@ export const computeBudgetSummary = (presupuestos = []) => {
 };
 
 /**
- * Compara lo presupuestado por grupo de gasto contra lo realmente ejecutado en el mes.
+ * Compara lo presupuestado vigente en `targetMonth` contra lo realmente ejecutado en ese mes.
  */
-export const computeBudgetVsActual = (presupuestos = [], movimientosMes = []) => {
+export const computeBudgetVsActual = (
+  presupuestos = [],
+  movimientosMes = [],
+  targetMonth = getCurrentMonthKey()
+) => {
   const budgetedByGroup = {};
   const actualByGroup = {};
 
@@ -163,8 +177,9 @@ export const computeBudgetVsActual = (presupuestos = [], movimientosMes = []) =>
   presupuestos
     .filter((p) => p.tipo === 'gasto')
     .forEach((p) => {
+      const effective = getEffectiveBudgetEntry(p, targetMonth);
       const g = p.grupo || 'Hogar';
-      budgetedByGroup[g] = (budgetedByGroup[g] || 0) + (Number(p.limite_mensual) || 0);
+      budgetedByGroup[g] = (budgetedByGroup[g] || 0) + (Number(effective.limite_mensual) || 0);
     });
 
   movimientosMes
@@ -181,7 +196,8 @@ export const computeBudgetVsActual = (presupuestos = [], movimientosMes = []) =>
   return allGroups.map((grupo) => {
     const presupuestado = Number((budgetedByGroup[grupo] || 0).toFixed(2));
     const ejecutado = Number((actualByGroup[grupo] || 0).toFixed(2));
-    const porcentaje = presupuestado > 0 ? Math.round((ejecutado / presupuestado) * 100) : ejecutado > 0 ? 100 : 0;
+    const porcentaje =
+      presupuestado > 0 ? Math.round((ejecutado / presupuestado) * 100) : ejecutado > 0 ? 100 : 0;
     return {
       grupo,
       presupuestado,
@@ -194,12 +210,46 @@ export const computeBudgetVsActual = (presupuestos = [], movimientosMes = []) =>
 };
 
 /**
- * Proyección de Flujo de Caja a 6 meses (espejo de la Hoja 2 de Excel).
+ * Valor proyectado de un ítem para un mes específico dentro de la ventana de 6 meses.
  */
-export const computeSixMonthCashFlow = (presupuestos = []) => {
-  const months = Array.from({ length: 6 }, (_, idx) => ({
-    mesIndex: idx,
-    label: `Mes ${idx + 1}`,
+export const getProjectedItemAmount = (item, monthKey, windowIndex = 0, windowStartMonth = getCurrentMonthKey()) => {
+  // 1. Override explícito guardado por clave de mes ('YYYY-MM')
+  if (
+    item?.overrides_mensuales &&
+    Object.prototype.hasOwnProperty.call(item.overrides_mensuales, monthKey)
+  ) {
+    return Math.max(0, Number(item.overrides_mensuales[monthKey]) || 0);
+  }
+
+  // 2. Respetar fecha_inicio: meses anteriores al ingreso inicial siempre son 0
+  if (!item?.fecha_inicio || monthKey < item.fecha_inicio) {
+    return 0;
+  }
+
+  // 3. Compatibilidad con valores custom importados de Hoja 2 de Excel (`flujo_6_meses`)
+  if (
+    windowStartMonth === item.fecha_inicio &&
+    Array.isArray(item.flujo_6_meses) &&
+    item.flujo_6_meses.length === 6 &&
+    Math.abs(Number(item.flujo_6_meses[windowIndex]) - Number(item.limite_mensual)) > 0.02
+  ) {
+    return Math.max(0, Number(item.flujo_6_meses[windowIndex]) || 0);
+  }
+
+  // 4. Valor vigente según historial de modificaciones (`desde <= monthKey`)
+  return getEffectiveBudgetEntry(item, monthKey).limite_mensual;
+};
+
+/**
+ * Proyección de Flujo de Caja a 6 meses con nombres reales de mes (ej. "Dic 2026", "Ene 2027"...).
+ */
+export const computeSixMonthCashFlow = (presupuestos = [], startMonth = getCurrentMonthKey()) => {
+  const window = getSixMonthWindow(startMonth);
+
+  const months = window.map((w) => ({
+    mesIndex: w.index,
+    monthKey: w.monthKey,
+    label: w.label,
     ingresos: 0,
     gastos: 0,
     ahorro: 0,
@@ -207,16 +257,11 @@ export const computeSixMonthCashFlow = (presupuestos = []) => {
   }));
 
   presupuestos.forEach((item) => {
-    const series =
-      Array.isArray(item.flujo_6_meses) && item.flujo_6_meses.length === 6
-        ? item.flujo_6_meses
-        : Array(6).fill(Number(item.limite_mensual) || 0);
-
-    series.forEach((val, idx) => {
-      const amount = Number(val) || 0;
-      if (item.tipo === 'ingreso') months[idx].ingresos += amount;
-      else if (item.tipo === 'gasto') months[idx].gastos += amount;
-      else if (item.tipo === 'ahorro') months[idx].ahorro += amount;
+    window.forEach((w) => {
+      const amount = getProjectedItemAmount(item, w.monthKey, w.index, startMonth);
+      if (item.tipo === 'ingreso') months[w.index].ingresos += amount;
+      else if (item.tipo === 'gasto') months[w.index].gastos += amount;
+      else if (item.tipo === 'ahorro') months[w.index].ahorro += amount;
     });
   });
 

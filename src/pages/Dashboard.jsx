@@ -19,6 +19,7 @@ import CreditForm from '../components/CreditForm';
 import ExcelImportModal from '../components/ExcelImportModal';
 import { getCreditProgress } from '../utils/amortization';
 import { formatCurrency } from '../utils/currency';
+import { formatMonthLabel, getEffectiveBudgetEntry } from '../schema/financeSchema';
 import './Dashboard.css';
 
 const CHART_COLORS = ['#6366f1', '#ec4899', '#14b8a6', '#f59e0b', '#8b5cf6', '#ef4444', '#10b981'];
@@ -98,13 +99,18 @@ const Dashboard = () => {
 
   const budgetCredits = useMemo(
     () =>
-      presupuestos.filter(
-        (p) =>
-          p.tipo === 'gasto' &&
-          (p.grupo === 'Créditos/ Deudas' || p.clasificacion === 'DEUDA') &&
-          Number(p.limite_mensual) > 0
-      ),
-    [presupuestos]
+      presupuestos
+        .filter((p) => p.tipo === 'gasto' && (p.grupo === 'Créditos/ Deudas' || p.clasificacion === 'DEUDA'))
+        .map((p) => {
+          const eff = getEffectiveBudgetEntry(p, selectedMonth);
+          return {
+            ...p,
+            effectiveMensual: eff.limite_mensual,
+            effectivePeriodicidad: eff.periodicidad,
+          };
+        })
+        .filter((p) => Number(p.effectiveMensual) > 0),
+    [presupuestos, selectedMonth]
   );
 
   return (
@@ -466,12 +472,13 @@ const Dashboard = () => {
                   <div>
                     <strong style={{ display: 'block', fontSize: '0.94rem' }}>{bc.categoria}</strong>
                     <span style={{ fontSize: '0.76rem', color: 'var(--text-muted)' }}>
-                      {bc.periodicidad} · Anual: {fmt(Number(bc.limite_mensual) * 12)}
+                      {bc.effectivePeriodicidad} · Anual: {fmt(Number(bc.effectiveMensual) * 12)}
+                      {bc.fecha_inicio ? ` · Desde ${formatMonthLabel(bc.fecha_inicio)}` : ''}
                     </span>
                   </div>
                   <div style={{ textAlign: 'right' }}>
                     <strong style={{ color: '#fca5a5', fontSize: '0.98rem', display: 'block' }}>
-                      {fmt(bc.limite_mensual)} / mes
+                      {fmt(bc.effectiveMensual)} / mes
                     </strong>
                     <span
                       style={{
