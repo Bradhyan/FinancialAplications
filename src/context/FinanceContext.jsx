@@ -190,23 +190,21 @@ const withDueCreditInstallments = (rawDb) => {
   };
 };
 
-const loadUserDb = (userId, targetMonth) => {
+const getCurrentCalendarMonth = () => new Date().toISOString().substring(0, 7);
+
+const loadUserDbReadOnly = (userId) => {
   if (!userId) return createDefaultDatabase();
-  const raw = StorageService.readUserDatabase(userId);
-  const step1 = withDueCreditInstallments(raw);
-  const step2 = withBudgetMovementsSynced(step1.data, targetMonth, userId === DEMO_USER_ID);
-  const changed = step1.changed || step2.changed;
-  return changed ? StorageService.writeUserDatabase(userId, step2.data) : step2.data;
+  return StorageService.readUserDatabase(userId);
 };
 
 export const FinanceProvider = ({ children }) => {
   const { currentUser } = useAuth();
   const userId = currentUser?.id || null;
 
-  const [selectedMonth, setSelectedMonth] = useState(() => new Date().toISOString().substring(0, 7));
+  const [selectedMonth, setSelectedMonth] = useState(getCurrentCalendarMonth);
   const [dbState, setDbState] = useState(() => ({
     ownerId: userId,
-    data: loadUserDb(userId, new Date().toISOString().substring(0, 7)),
+    data: loadUserDbReadOnly(userId),
   }));
   const [saveState, setSaveState] = useState(() => StorageService.getSaveState());
 
@@ -214,24 +212,46 @@ export const FinanceProvider = ({ children }) => {
     return StorageService.subscribeSaveState(setSaveState);
   }, []);
 
+  // Lectura pura en memoria (NUNCA escribe ni genera movimientos al cambiar de mes)
   const db = useMemo(() => {
     if (dbState.ownerId === userId) {
       return dbState.data;
     }
-    return loadUserDb(userId, selectedMonth);
-  }, [dbState, userId, selectedMonth]);
+    return loadUserDbReadOnly(userId);
+  }, [dbState, userId]);
+
+  // Sincronización única al iniciar sesión SOLO para el mes calendario actual (no meses anteriores)
+  useEffect(() => {
+    if (!userId) return;
+    const raw = StorageService.readUserDatabase(userId);
+    const currentMonth = getCurrentCalendarMonth();
+    const step1 = withDueCreditInstallments(raw);
+    const step2 = withBudgetMovementsSynced(step1.data, currentMonth, userId === DEMO_USER_ID);
+    const changed = step1.changed || step2.changed;
+    const finalDb = changed ? StorageService.writeUserDatabase(userId, step2.data) : step2.data;
+
+    let cancelled = false;
+    Promise.resolve().then(() => {
+      if (!cancelled) {
+        setDbState({ ownerId: userId, data: finalDb });
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [userId]);
 
   const commitDb = useCallback(
     (updater) => {
       if (!userId) return;
       setDbState((prev) => {
-        const current = prev.ownerId === userId ? prev.data : loadUserDb(userId, selectedMonth);
+        const current = prev.ownerId === userId ? prev.data : loadUserDbReadOnly(userId);
         const next = typeof updater === 'function' ? updater(current) : updater;
         const saved = StorageService.writeUserDatabase(userId, next);
         return { ownerId: userId, data: saved };
       });
     },
-    [userId, selectedMonth]
+    [userId]
   );
 
   // ---------------------------------------------------------------------------
@@ -414,6 +434,36 @@ export const FinanceProvider = ({ children }) => {
       });
     },
     [commitDb]
+  );
+
+  const deleteMovementsForMonth = useCallback(
+    (targetMonth = selectedMonth) => {
+      commitDb((prev) => {
+        const toDelete = prev.movimientos.filter(
+          (m) => m.fecha && m.fecha.startsWith(targetMonth)
+        );
+        const prevOmitidos = prev.metadata?.presupuestos_omitidos || {};
+        const addedOmitidos = toDelete.map((m) => m.presupuesto_id).filter(Boolean);
+        const nextOmitidosList = Array.from(
+          new Set([...(prevOmitidos[targetMonth] || []), ...addedOmitidos])
+        );
+
+        return {
+          ...prev,
+          metadata: {
+            ...prev.metadata,
+            presupuestos_omitidos: {
+              ...prevOmitidos,
+              [targetMonth]: nextOmitidosList,
+            },
+          },
+          movimientos: prev.movimientos.filter(
+            (m) => !(m.fecha && m.fecha.startsWith(targetMonth))
+          ),
+        };
+      });
+    },
+    [commitDb, selectedMonth]
   );
 
   // ---------------------------------------------------------------------------
@@ -752,6 +802,7 @@ export const FinanceProvider = ({ children }) => {
         addCategory,
         addMovement,
         deleteMovement,
+        deleteMovementsForMonth,
         addBudgetItem,
         updateBudgetItem,
         updateBudgetSixMonthCell,

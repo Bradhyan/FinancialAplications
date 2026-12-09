@@ -10,6 +10,7 @@ const Transactions = () => {
     filteredMovimientos,
     cuentas,
     deleteMovement,
+    deleteMovementsForMonth,
     selectedMonth,
     setSelectedMonth,
     exportToExcel,
@@ -76,6 +77,28 @@ const Transactions = () => {
           >
             Exportar Excel (.xlsx)
           </button>
+          {filteredMovimientos.length > 0 && (
+            <button
+              className="primary-button"
+              style={{
+                background: 'var(--danger-bg)',
+                border: '1px solid rgba(239,68,68,0.35)',
+                color: '#fca5a5',
+                boxShadow: 'none',
+              }}
+              onClick={() => {
+                if (
+                  window.confirm(
+                    `¿Eliminar los ${filteredMovimientos.length} movimientos de ${selectedMonth}?`
+                  )
+                ) {
+                  deleteMovementsForMonth(selectedMonth);
+                }
+              }}
+            >
+              Limpiar {selectedMonth}
+            </button>
+          )}
           <button className="primary-button" onClick={() => setIsFormOpen(true)}>
             + Nuevo Movimiento
           </button>
